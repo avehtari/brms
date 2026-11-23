@@ -64,18 +64,54 @@ Each projected draw comes from one draw of the reference model, so
   \code{\link[projpred:project]{projpred::project}} with \code{nterms} and
   \code{ndraws}. If \code{x} comes from
   \code{\link[projpred:cv_varsel]{projpred::cv_varsel}} with
-  \code{validate_search = TRUE} and without subsampling (\code{nloo} equal
-  to the number of observations), the result stores the pointwise
-  cross-validated elpd of the submodel size from \pkg{projpred}: for LOO-CV
-  as the \code{"loo"} criterion, for K-fold CV as the \code{"kfold"}
-  criterion (then the \code{"loo"} criterion is the LOO without validated
-  search). This elpd includes the selection of the predictor terms (the
-  search runs again in each fold), but not the choice of \code{nterms}. The
-  values come from the evaluation draws of \code{cv_varsel}. \code{p_loo}
+  \code{validate_search = TRUE}, the result stores the pointwise
+  cross-validated elpd of the submodel size from \pkg{projpred}:
+  \itemize{
+  \item LOO-CV with all observations: the \code{"loo"} criterion.
+  \item LOO-CV with \code{nloo} smaller than the number of observations:
+  the \code{"loo_subsample"} criterion, a subsampled LOO object of
+  \pkg{loo} (difference estimator with the fast LOO of \pkg{projpred} as
+  the approximation). The \code{"loo"} criterion is then the LOO without
+  validated search. \code{\link{loo_compare}} of \pkg{brms} has no
+  \code{"loo_subsample"} criterion, so compare the stored objects with
+  \code{\link[loo:loo_compare]{loo::loo_compare}}, for example
+  \code{loo::loo_compare(fit$criteria$loo,
+  fit_prj$criteria$loo_subsample)}. For the same subsample in the
+  reference model, use \code{add_criterion(fit, "loo_subsample",
+  observations = fit_prj$criteria$loo_subsample)}.
+  \item K-fold CV: the \code{"kfold"} criterion. The \code{"loo"}
+  criterion is then the LOO without validated search.
+  }
+  This elpd includes the selection of the predictor terms (the search runs
+  again in each fold), but not the choice of \code{nterms}. The values come
+  from the evaluation draws of \code{cv_varsel}. \code{p_loo}
   (\code{p_kfold}) is the lpd of the projected draws minus the elpd, so it
-  mixes two sets of draws and includes the optimism of the selection. The
-  object has no Pareto k diagnostics and no MCSE: check the Pareto k
-  warnings of \code{cv_varsel}. \code{cv_varsel} must run with the option
+  mixes two sets of draws and includes the optimism of the selection. For
+  LOO-CV, the Pareto k diagnostics are those of the PSIS-LOO weights of the
+  reference model (from all its draws), which \code{cv_varsel} uses. The
+  LOO object has no MCSE. The subsampled LOO object uses the MCSE of the
+  LOO without validated search as an approximation; as in
+  \code{\link[loo:loo_subsample]{loo::loo_subsample}}, its MCSE sums over
+  the subsampled observations only. \code{update()} of the subsampled LOO
+  object with more observations is not possible.
+
+  For a K-fold comparison with the reference model on the same folds, give
+  the folds and fits of a \code{\link{kfold}} result of the reference
+  model to \code{cv_varsel} (no further refits; do not use \code{Ksub}):
+  \preformatted{
+folds <- loo::kfold_split_random(K = 5, N = nobs(fit))
+fit <- add_criterion(fit, "kfold", folds = folds, save_fits = TRUE)
+cvfits <- structure(fit$criteria$kfold$fits[, "fit"],
+                    folds = attr(fit$criteria$kfold, "folds"))
+vs <- projpred::cv_varsel(fit, cv_method = "kfold", cvfits = cvfits)
+fit_prj <- as_brmsfit(vs, nterms = 2)
+loo_compare(fit, fit_prj, criterion = "kfold")
+  }
+  \code{as_brmsfit} gives a message if the folds or fold labels of
+  \code{cv_varsel} differ from those of a stored \code{"kfold"} criterion
+  of the reference model fit given to \code{cv_varsel}, or if
+  \code{cv_varsel} made its own folds. \code{cv_varsel} must
+  run with the option
   \code{projpred.mlvl_pred_new = FALSE} (the default); if the option is
   \code{TRUE} now and the submodel has group-level terms, the result
   stores the LOO without validated search. In all other cases, the stored

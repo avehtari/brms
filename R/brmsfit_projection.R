@@ -41,18 +41,54 @@
 #'   \code{\link[projpred:project]{projpred::project}} with \code{nterms} and
 #'   \code{ndraws}. If \code{x} comes from
 #'   \code{\link[projpred:cv_varsel]{projpred::cv_varsel}} with
-#'   \code{validate_search = TRUE} and without subsampling (\code{nloo} equal
-#'   to the number of observations), the result stores the pointwise
-#'   cross-validated elpd of the submodel size from \pkg{projpred}: for LOO-CV
-#'   as the \code{"loo"} criterion, for K-fold CV as the \code{"kfold"}
-#'   criterion (then the \code{"loo"} criterion is the LOO without validated
-#'   search). This elpd includes the selection of the predictor terms (the
-#'   search runs again in each fold), but not the choice of \code{nterms}. The
-#'   values come from the evaluation draws of \code{cv_varsel}. \code{p_loo}
+#'   \code{validate_search = TRUE}, the result stores the pointwise
+#'   cross-validated elpd of the submodel size from \pkg{projpred}:
+#'   \itemize{
+#'   \item LOO-CV with all observations: the \code{"loo"} criterion.
+#'   \item LOO-CV with \code{nloo} smaller than the number of observations:
+#'   the \code{"loo_subsample"} criterion, a subsampled LOO object of
+#'   \pkg{loo} (difference estimator with the fast LOO of \pkg{projpred} as
+#'   the approximation). The \code{"loo"} criterion is then the LOO without
+#'   validated search. \code{\link{loo_compare}} of \pkg{brms} has no
+#'   \code{"loo_subsample"} criterion, so compare the stored objects with
+#'   \code{\link[loo:loo_compare]{loo::loo_compare}}, for example
+#'   \code{loo::loo_compare(fit$criteria$loo,
+#'   fit_prj$criteria$loo_subsample)}. For the same subsample in the
+#'   reference model, use \code{add_criterion(fit, "loo_subsample",
+#'   observations = fit_prj$criteria$loo_subsample)}.
+#'   \item K-fold CV: the \code{"kfold"} criterion. The \code{"loo"}
+#'   criterion is then the LOO without validated search.
+#'   }
+#'   This elpd includes the selection of the predictor terms (the search runs
+#'   again in each fold), but not the choice of \code{nterms}. The values come
+#'   from the evaluation draws of \code{cv_varsel}. \code{p_loo}
 #'   (\code{p_kfold}) is the lpd of the projected draws minus the elpd, so it
-#'   mixes two sets of draws and includes the optimism of the selection. The
-#'   object has no Pareto k diagnostics and no MCSE: check the Pareto k
-#'   warnings of \code{cv_varsel}. \code{cv_varsel} must run with the option
+#'   mixes two sets of draws and includes the optimism of the selection. For
+#'   LOO-CV, the Pareto k diagnostics are those of the PSIS-LOO weights of the
+#'   reference model (from all its draws), which \code{cv_varsel} uses. The
+#'   LOO object has no MCSE. The subsampled LOO object uses the MCSE of the
+#'   LOO without validated search as an approximation; as in
+#'   \code{\link[loo:loo_subsample]{loo::loo_subsample}}, its MCSE sums over
+#'   the subsampled observations only. \code{update()} of the subsampled LOO
+#'   object with more observations is not possible.
+#'
+#'   For a K-fold comparison with the reference model on the same folds, give
+#'   the folds and fits of a \code{\link{kfold}} result of the reference
+#'   model to \code{cv_varsel} (no further refits; do not use \code{Ksub}):
+#'   \preformatted{
+#' folds <- loo::kfold_split_random(K = 5, N = nobs(fit))
+#' fit <- add_criterion(fit, "kfold", folds = folds, save_fits = TRUE)
+#' cvfits <- structure(fit$criteria$kfold$fits[, "fit"],
+#'                     folds = attr(fit$criteria$kfold, "folds"))
+#' vs <- projpred::cv_varsel(fit, cv_method = "kfold", cvfits = cvfits)
+#' fit_prj <- as_brmsfit(vs, nterms = 2)
+#' loo_compare(fit, fit_prj, criterion = "kfold")
+#'   }
+#'   \code{as_brmsfit} gives a message if the folds or fold labels of
+#'   \code{cv_varsel} differ from those of a stored \code{"kfold"} criterion
+#'   of the reference model fit given to \code{cv_varsel}, or if
+#'   \code{cv_varsel} made its own folds. \code{cv_varsel} must
+#'   run with the option
 #'   \code{projpred.mlvl_pred_new = FALSE} (the default); if the option is
 #'   \code{TRUE} now and the submodel has group-level terms, the result
 #'   stores the LOO without validated search. In all other cases, the stored
@@ -208,16 +244,21 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   if (loo) {
     loo_is <- projection_loo(fit_sub, fit, ch$ref_ids, ch$chain)
     fit_sub$criteria$loo <- loo_is
-    k <- validated_size(vsel, pred_terms)
-    loo_val <- NULL
-    if (!is.null(k)) {
-      loo_val <- projection_loo_validated(fit_sub, vsel, k, loo_is)
-    }
-    if (!is.null(loo_val)) {
-      if (identical(vsel$cv_method, "kfold")) {
-        fit_sub$criteria$kfold <- loo_val
-      } else {
-        fit_sub$criteria$loo <- loo_val
+    val <- validated_info(vsel, pred_terms)
+    if (!is.null(val)) {
+      loo_val <- projection_loo_validated(fit_sub, fit, vsel, val, loo_is)
+      if (!is.null(loo_val)) {
+        fit_sub$criteria[[val$criterion]] <- loo_val
+        if (val$criterion != "loo") {
+          cmp <- if (val$criterion == "kfold") {
+            "loo_compare(..., criterion = \"kfold\")"
+          } else {
+            "loo::loo_compare() on the stored objects"
+          }
+          message("The 'loo' criterion does not include the selection of ",
+                  "the submodel. The validated elpd is the '",
+                  val$criterion, "' criterion; compare it with ", cmp, ".")
+        }
       }
     }
   }
@@ -231,9 +272,12 @@ message_nonvalidated <- function(reason) {
   invisible(NULL)
 }
 
-# size of the submodel if 'vsel' has validated cross-validation results for
-# it, otherwise NULL (with a message that says why)
-validated_size <- function(vsel, pred_terms) {
+# submodel size and criterion name if 'vsel' has validated cross-validation
+# results for the submodel, otherwise NULL (with a message that says why)
+# @return a list with elements 'k' (size), 'criterion' ("loo",
+#   "loo_subsample" or "kfold") and 'idx' (observations with validated
+#   results)
+validated_info <- function(vsel, pred_terms) {
   if (is.null(vsel)) {
     return(NULL)
   }
@@ -243,11 +287,6 @@ validated_size <- function(vsel, pred_terms) {
   }
   if (!isTRUE(vsel$validate_search)) {
     return(message_nonvalidated("no validated search results"))
-  }
-  if (!is.null(vsel$nloo) && vsel$nloo < vsel$nobs_train) {
-    return(message_nonvalidated(paste0(
-      "subsampled LOO: nloo = ", vsel$nloo, " < ", vsel$nobs_train
-    )))
   }
   if (!setequal(pred_terms, vsel$predictor_ranking[seq_len(k)])) {
     return(message_nonvalidated(
@@ -265,44 +304,172 @@ validated_size <- function(vsel, pred_terms) {
       "no cross-validation results for this submodel size"
     ))
   }
-  k
+  n <- vsel$nobs_train
+  if (identical(vsel$cv_method, "kfold")) {
+    criterion <- "kfold"
+    idx <- seq_len(n)
+  } else if (!is.null(vsel$nloo) && vsel$nloo < n) {
+    criterion <- "loo_subsample"
+    idx <- sort(vsel$loo_inds)
+    if (length(idx) != vsel$nloo || !all(idx %in% seq_len(n))) {
+      return(message_nonvalidated("no valid indices of the subsampled LOO"))
+    }
+  } else {
+    criterion <- "loo"
+    idx <- seq_len(n)
+  }
+  list(k = k, criterion = criterion, idx = idx)
 }
 
-# LOO or K-fold object with the validated pointwise elpd of submodel size
-# 'k' from a projpred vsel object, or NULL (with a message)
+# Pareto k values of the PSIS-LOO weights of the reference model for the
+# observations 'idx', from all its draws (as in projpred::cv_varsel()), or
+# NULL (with a message) if they cannot be computed
+reference_pareto_k <- function(fit_ref, idx) {
+  n <- nobs(fit_ref)
+  out <- tryCatch({
+    if (length(idx) < n) {
+      ll <- log_lik(fit_ref, newdata = fit_ref$data[idx, , drop = FALSE])
+    } else {
+      ll <- log_lik(fit_ref)
+    }
+    psis_ref <- SW(loo::psis(-ll, r_eff = 1))
+    k <- loo::pareto_k_values(psis_ref)
+    attr(k, "ndraws") <- dim(psis_ref)[1]
+    k
+  }, error = function(e) {
+    message("No Pareto k values of the reference model: ",
+            conditionMessage(e))
+    NULL
+  })
+  out
+}
+
+# LOO, subsampled LOO or K-fold object with the validated pointwise elpd of
+# a submodel from a projpred vsel object, or NULL (with a message)
+# @param val output of validated_info()
 # @param loo_is the LOO object without validated search; its importance
 #   sampling object is kept for loo_predict() and the LOO-PIT
-projection_loo_validated <- function(fit_sub, vsel, k, loo_is) {
-  elpd <- vsel$summaries$sub[[k + 1]]$lppd
+projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
+  k <- val$k
+  idx <- val$idx
   n <- nobs(fit_sub)
-  if (length(elpd) != n || anyNA(elpd)) {
+  elpd_all <- vsel$summaries$sub[[k + 1]]$lppd
+  if (length(elpd_all) != n || anyNA(elpd_all[idx])) {
     return(message_nonvalidated(paste0(
-      "the projpred results do not have one validated elpd value for each ",
-      "of the ", n, " observations"
+      "the projpred results do not have the validated elpd values of the ",
+      length(idx), " observations"
     )))
   }
+  elpd <- elpd_all[idx]
   ll <- log_lik(fit_sub)
-  lpd <- apply(ll, 2, log_mean_exp)
-  is_kfold <- identical(vsel$cv_method, "kfold")
-  sfx <- if (is_kfold) "kfold" else "loo"
-  pointwise <- cbind(elpd, NA_real_, lpd - elpd, -2 * elpd)
-  colnames(pointwise) <- c(
-    paste0("elpd_", sfx), paste0("mcse_elpd_", sfx), paste0("p_", sfx),
-    paste0(sfx, "ic")
+  lpd <- apply(ll, 2, log_mean_exp)[idx]
+  if (val$criterion == "kfold") {
+    return(projection_kfold_validated(elpd, lpd, vsel, fit_ref, loo_is, k,
+                                      ndraws_prj = nrow(ll)))
+  }
+  if (val$criterion == "loo_subsample") {
+    approx <- vsel$summaries_fast$sub[[k + 1]]$lppd
+    if (length(approx) != n || anyNA(approx)) {
+      return(message_nonvalidated(
+        "no fast LOO results for all observations of the subsampled LOO"
+      ))
+    }
+    mcse <- loo_is$pointwise[idx, "mcse_elpd_loo"]
+    if (anyNA(mcse)) {
+      return(message_nonvalidated(
+        "no MCSE values for all observations of the subsampled LOO"
+      ))
+    }
+    pareto_k <- reference_pareto_k(fit_ref, idx)
+    if (is.null(pareto_k)) {
+      return(message_nonvalidated(
+        "no Pareto k values for the subsampled LOO"
+      ))
+    }
+    pointwise <- cbind(
+      elpd_loo = elpd, mcse_elpd_loo = mcse, p_loo = lpd - elpd,
+      looic = -2 * elpd, influence_pareto_k = pareto_k, idx = idx,
+      m_i = 1, elpd_loo_approx = approx[idx]
+    )
+    est_nms <- list(c("elpd_loo", "p_loo", "looic"),
+                    c("Estimate", "SE", "subsampling SE"))
+    out <- list(
+      estimates = matrix(0, 3, 3, dimnames = est_nms),
+      pointwise = pointwise,
+      # n_eff of the reference weights is not available
+      diagnostics = list(pareto_k = as.vector(pareto_k))
+    )
+    out["psis_object"] <- list(NULL)
+    out$loo_subsampling <- list(
+      elpd_loo_approx = approx, loo_approximation = "psis",
+      loo_approximation_draws = NULL, estimator = "diff_srs",
+      data_dim = as.integer(c(n, NA)), ndraws = NA_integer_
+    )
+    class(out) <- c("psis_loo_ss", "psis_loo", "importance_sampling_loo",
+                    "loo")
+    attr(out, "dims") <- c(attr(pareto_k, "ndraws"), length(idx))
+    attr(out, "yhash") <- attr(loo_is, "yhash")
+    # TODO: replace the loo internals with an exported loo function.
+    out <- loo:::loo_subsample_estimation_diff_srs(out)
+    return(loo:::assert_psis_loo_ss(out))
+  }
+  pareto_k <- reference_pareto_k(fit_ref, idx)
+  pointwise <- cbind(
+    elpd_loo = elpd, mcse_elpd_loo = NA_real_, p_loo = lpd - elpd,
+    looic = -2 * elpd
   )
-  est_cols <- colnames(pointwise)[-2]
-  estimates <- t(apply(pointwise[, est_cols, drop = FALSE], 2, function(v) {
+  out <- list(
+    estimates = projection_estimates(pointwise),
+    pointwise = pointwise,
+    psis_object = loo_is$psis_object
+  )
+  if (!is.null(pareto_k)) {
+    out$diagnostics <- list(pareto_k = as.vector(pareto_k))
+  }
+  class(out) <- c("projpred_loo", "loo")
+  ndraws_k <- if (is.null(pareto_k)) nrow(ll) else attr(pareto_k, "ndraws")
+  attr(out, "dims") <- c(ndraws_k, n)
+  attr(out, "ndraws_prj") <- nrow(ll)
+  attr(out, "cv_method") <- vsel$cv_method
+  attr(out, "nterms") <- k
+  attr(out, "yhash") <- attr(loo_is, "yhash")
+  out
+}
+
+# estimates of a pointwise matrix (without the MCSE column)
+projection_estimates <- function(pointwise) {
+  cols <- grep("^mcse_", colnames(pointwise), invert = TRUE, value = TRUE)
+  t(apply(pointwise[, cols, drop = FALSE], 2, function(v) {
     c(Estimate = sum(v), SE = sqrt(length(v) * stats::var(v)))
   }))
-  out <- list(estimates = estimates, pointwise = pointwise)
-  if (is_kfold) {
-    class(out) <- c("projpred_loo", "kfold", "loo")
-    attr(out, "K") <- vsel$K
-  } else {
-    out$psis_object <- loo_is$psis_object
-    class(out) <- c("projpred_loo", "loo")
+}
+
+# K-fold object with the validated pointwise elpd; the folds come from
+# 'vsel$cvfits' if the user gave them to projpred::cv_varsel()
+projection_kfold_validated <- function(elpd, lpd, vsel, fit_ref, loo_is, k,
+                                       ndraws_prj) {
+  pointwise <- cbind(
+    elpd_kfold = elpd, mcse_elpd_kfold = NA_real_, p_kfold = lpd - elpd,
+    kfoldic = -2 * elpd
+  )
+  out <- list(estimates = projection_estimates(pointwise),
+              pointwise = pointwise)
+  class(out) <- c("projpred_loo", "kfold", "loo")
+  folds <- attr(vsel$cvfits, "folds")
+  folds_ref <- attr(fit_ref$criteria$kfold, "folds")
+  if (is.null(folds)) {
+    message("projpred::cv_varsel() made its own folds (no 'cvfits'), so ",
+            "a kfold() result of the reference model uses other folds.")
+  } else if (!is.null(folds_ref) &&
+             !identical(as.integer(folds), as.integer(folds_ref))) {
+    message("The folds or fold labels of projpred::cv_varsel() differ ",
+            "from those of the stored 'kfold' criterion of the reference ",
+            "model fit given to projpred::cv_varsel().")
   }
-  attr(out, "dims") <- dim(ll)
+  attr(out, "K") <- vsel$K
+  attr(out, "folds") <- folds
+  attr(out, "dims") <- c(ndraws_prj, length(elpd))
+  attr(out, "ndraws_prj") <- ndraws_prj
   attr(out, "cv_method") <- vsel$cv_method
   attr(out, "nterms") <- k
   attr(out, "yhash") <- attr(loo_is, "yhash")
@@ -311,22 +478,26 @@ projection_loo_validated <- function(fit_sub, vsel, k, loo_is) {
 
 #' @export
 print.projpred_loo <- function(x, digits = 1, ...) {
-  cv <- if (identical(attr(x, "cv_method"), "kfold")) {
-    paste0(attr(x, "K"), "-fold CV")
-  } else {
-    "LOO-CV"
-  }
-  dims <- attr(x, "dims")
+  is_kfold <- inherits(x, "kfold")
+  cv <- if (is_kfold) paste0(attr(x, "K"), "-fold CV") else "LOO-CV"
+  sfx <- if (is_kfold) "kfold" else "loo"
   cat(paste0(
     "\nCross-validated elpd from projpred (", cv, " with validated search, ",
     "submodel size ", attr(x, "nterms"), ").\n",
-    dims[2], " observations; the lpd in p_", if (inherits(x, "kfold")) "kfold"
-    else "loo", " uses the ", dims[1], " projected draws.\n",
-    "The elpd includes the selection of the predictor terms. ",
-    "No Pareto k diagnostics\n",
-    "(see the Pareto k warnings of projpred::cv_varsel()).\n\n"
+    nrow(x$pointwise), " observations; the lpd in p_", sfx, " uses the ",
+    attr(x, "ndraws_prj"), " projected draws.\n",
+    "The elpd includes the selection of the predictor terms.\n\n"
   ))
   print(round(x$estimates, digits))
+  pareto_k <- x$diagnostics$pareto_k
+  if (length(pareto_k)) {
+    S <- attr(x, "dims")[1]
+    k_threshold <- posterior::ps_khat_threshold(S)
+    cat(paste0(
+      "\n", sum(pareto_k > k_threshold), " Pareto k values of the reference ",
+      "PSIS-LOO weights (", S, " draws) are > ", round(k_threshold, 2), ".\n"
+    ))
+  }
   invisible(x)
 }
 
