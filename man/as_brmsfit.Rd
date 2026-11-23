@@ -3,6 +3,7 @@
 \name{as_brmsfit}
 \alias{as_brmsfit}
 \alias{as_brmsfit.projection}
+\alias{as_brmsfit.vsel}
 \alias{is.brmsfit_projection}
 \title{Convert an object into a \code{brmsfit}}
 \usage{
@@ -10,18 +11,36 @@ as_brmsfit(x, ...)
 
 \method{as_brmsfit}{projection}(x, loo = TRUE, ...)
 
+\method{as_brmsfit}{vsel}(x, nterms = NULL, ndraws = 400, loo = TRUE, ...)
+
 is.brmsfit_projection(x)
 }
 \arguments{
 \item{x}{For \code{as_brmsfit}, a \code{projection} object (output of
-\code{\link[projpred:project]{projpred::project}}) with a \code{brmsfit}
-as the reference model fit. Use \code{ndraws} (not \code{nclusters}) in
-\code{project}. For \code{is.brmsfit_projection}, an \R object.}
+\code{\link[projpred:project]{projpred::project}}) or a \code{vsel} object
+(output of \code{\link[projpred:varsel]{projpred::varsel}} or
+\code{\link[projpred:cv_varsel]{projpred::cv_varsel}}), with a
+\code{brmsfit} as the reference model fit. For a \code{projection}, use
+\code{ndraws} (not \code{nclusters}) in \code{project}. For
+\code{is.brmsfit_projection}, an \R object.}
 
-\item{...}{Further arguments passed to methods; currently unused.}
+\item{...}{For the \code{vsel} method, further arguments passed to
+\code{\link[projpred:project]{projpred::project}}. If they include
+\code{predictor_terms}, these terms replace \code{nterms}, and the
+stored LOO is the LOO without validated search unless the terms are the
+first terms of the predictor ranking. \code{nclusters} and
+\code{refit_prj = FALSE} are not supported. Otherwise unused.}
 
-\item{loo}{Logical. If \code{TRUE} (the default), store a PSIS-LOO object of
+\item{loo}{Logical. If \code{TRUE} (the default), store a LOO object of
 the submodel in the result (as \code{\link{add_criterion}} does).}
+
+\item{nterms}{Number of predictor terms of the submodel (the first
+\code{nterms} terms of the predictor ranking of \code{x}). If \code{NULL}
+(the default), \code{\link[projpred:suggest_size]{projpred::suggest_size}}
+gives it.}
+
+\item{ndraws}{Number of projected draws (default 400). The draws are a
+thinned subset of the reference model draws.}
 }
 \value{
 An object of class \code{c("brmsfit_projection", "brmsfit")}.
@@ -41,21 +60,50 @@ Each projected draw comes from one draw of the reference model, so
   MCMC error of the projected draws. If the chains get different numbers of
   projected draws, the last draws of the longer chains are dropped.
 
-  The stored LOO uses the importance ratios of the reference model
-  (\eqn{1 / p(y_i | \theta^{ref})}) and the log likelihood of the projected
-  draws. These are the weights of the \pkg{projpred} LOO without validated
-  search: the Pareto smoothing uses \code{r_eff = 1}, as \pkg{projpred}
-  does. The effective sample sizes and the MCSE use the relative
-  efficiency of the chains. The LOO does not include the selection of the
-  submodel.
+  The method for a \code{vsel} object calls
+  \code{\link[projpred:project]{projpred::project}} with \code{nterms} and
+  \code{ndraws}. If \code{x} comes from
+  \code{\link[projpred:cv_varsel]{projpred::cv_varsel}} with
+  \code{validate_search = TRUE} and without subsampling (\code{nloo} equal
+  to the number of observations), the result stores the pointwise
+  cross-validated elpd of the submodel size from \pkg{projpred}: for LOO-CV
+  as the \code{"loo"} criterion, for K-fold CV as the \code{"kfold"}
+  criterion (then the \code{"loo"} criterion is the LOO without validated
+  search). This elpd includes the selection of the predictor terms (the
+  search runs again in each fold), but not the choice of \code{nterms}. The
+  values come from the evaluation draws of \code{cv_varsel}. \code{p_loo}
+  (\code{p_kfold}) is the lpd of the projected draws minus the elpd, so it
+  mixes two sets of draws and includes the optimism of the selection. The
+  object has no Pareto k diagnostics and no MCSE: check the Pareto k
+  warnings of \code{cv_varsel}. \code{cv_varsel} must run with the option
+  \code{projpred.mlvl_pred_new = FALSE} (the default); if the option is
+  \code{TRUE} now and the submodel has group-level terms, the result
+  stores the LOO without validated search. In all other cases, the stored
+  LOO is the LOO without validated search (see below). For a
+  \code{projection} object, the stored LOO is always the LOO without
+  validated search; use the \code{vsel} method for the validated elpd.
 
-  For a \code{brmsfit_projection}, \code{loo} returns the stored LOO object
-  (also for \code{loo_predict}, \code{loo_epred}, \code{loo_linpred} and the
-  LOO-PIT). \code{update}, \code{waic}, \code{kfold}, \code{psis},
-  \code{reloo}, \code{loo_moment_match}, \code{loo_subsample},
-  \code{loo_R2}, \code{model_weights} and \code{loo_model_weights} stop
-  with an error, also when the \code{brmsfit_projection} is a further model
-  in the call.
+  The LOO without validated search uses the importance ratios of the
+  reference model (\eqn{1 / p(y_i | \theta^{ref})}) and the log likelihood
+  of the projected draws. These are the weights of the \pkg{projpred} LOO
+  without validated search: the Pareto smoothing uses \code{r_eff = 1}, as
+  \pkg{projpred} does. The effective sample sizes and the MCSE use the
+  relative efficiency of the chains. This LOO does not include the
+  selection of the submodel.
+
+  For a \code{brmsfit_projection}, \code{loo} returns the stored LOO
+  object. \code{loo_predict}, \code{loo_epred}, \code{loo_linpred} and the
+  LOO-PIT use the importance ratios of the LOO without validated search,
+  also when the stored LOO is the validated one; these do not include the
+  selection of the submodel. \code{model_weights} with
+  \code{weights = "loo"} uses the stored LOO. \code{update}, \code{waic},
+  \code{kfold}, \code{psis}, \code{reloo}, \code{loo_moment_match},
+  \code{loo_subsample}, \code{loo_R2}, \code{loo_model_weights} and the
+  other \code{model_weights} methods stop with an error, also when the
+  \code{brmsfit_projection} is a further model in the call. The validated
+  elpd object does not work in \code{\link[loo:loo_compare]{loo_compare}}
+  together with a subsampled LOO (\code{"loo_subsample"} criterion) and
+  not in \code{\link[loo:loo_model_weights]{loo::loo_model_weights}}.
 
   Not supported: multivariate models, families other than
   \code{gaussian}, \code{bernoulli}, \code{binomial}, \code{poisson},

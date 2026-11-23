@@ -8,36 +8,79 @@
 #' \code{conditional_effects}, \code{pp_check}, \dots) work with the projected
 #' draws.
 #'
-#' @aliases as_brmsfit.projection
+#' @aliases as_brmsfit.projection as_brmsfit.vsel
 #'
 #' @param x For \code{as_brmsfit}, a \code{projection} object (output of
-#'   \code{\link[projpred:project]{projpred::project}}) with a \code{brmsfit}
-#'   as the reference model fit. Use \code{ndraws} (not \code{nclusters}) in
-#'   \code{project}. For \code{is.brmsfit_projection}, an \R object.
-#' @param loo Logical. If \code{TRUE} (the default), store a PSIS-LOO object of
+#'   \code{\link[projpred:project]{projpred::project}}) or a \code{vsel} object
+#'   (output of \code{\link[projpred:varsel]{projpred::varsel}} or
+#'   \code{\link[projpred:cv_varsel]{projpred::cv_varsel}}), with a
+#'   \code{brmsfit} as the reference model fit. For a \code{projection}, use
+#'   \code{ndraws} (not \code{nclusters}) in \code{project}. For
+#'   \code{is.brmsfit_projection}, an \R object.
+#' @param loo Logical. If \code{TRUE} (the default), store a LOO object of
 #'   the submodel in the result (as \code{\link{add_criterion}} does).
-#' @param ... Further arguments passed to methods; currently unused.
+#' @param nterms Number of predictor terms of the submodel (the first
+#'   \code{nterms} terms of the predictor ranking of \code{x}). If \code{NULL}
+#'   (the default), \code{\link[projpred:suggest_size]{projpred::suggest_size}}
+#'   gives it.
+#' @param ndraws Number of projected draws (default 400). The draws are a
+#'   thinned subset of the reference model draws.
+#' @param ... For the \code{vsel} method, further arguments passed to
+#'   \code{\link[projpred:project]{projpred::project}}. If they include
+#'   \code{predictor_terms}, these terms replace \code{nterms}, and the
+#'   stored LOO is the LOO without validated search unless the terms are the
+#'   first terms of the predictor ranking. \code{nclusters} and
+#'   \code{refit_prj = FALSE} are not supported. Otherwise unused.
 #'
 #' @details Each projected draw comes from one draw of the reference model, so
 #'   it keeps the chain of that draw. Rhat and ESS of the result describe the
 #'   MCMC error of the projected draws. If the chains get different numbers of
 #'   projected draws, the last draws of the longer chains are dropped.
 #'
-#'   The stored LOO uses the importance ratios of the reference model
-#'   (\eqn{1 / p(y_i | \theta^{ref})}) and the log likelihood of the projected
-#'   draws. These are the weights of the \pkg{projpred} LOO without validated
-#'   search: the Pareto smoothing uses \code{r_eff = 1}, as \pkg{projpred}
-#'   does. The effective sample sizes and the MCSE use the relative
-#'   efficiency of the chains. The LOO does not include the selection of the
-#'   submodel.
+#'   The method for a \code{vsel} object calls
+#'   \code{\link[projpred:project]{projpred::project}} with \code{nterms} and
+#'   \code{ndraws}. If \code{x} comes from
+#'   \code{\link[projpred:cv_varsel]{projpred::cv_varsel}} with
+#'   \code{validate_search = TRUE} and without subsampling (\code{nloo} equal
+#'   to the number of observations), the result stores the pointwise
+#'   cross-validated elpd of the submodel size from \pkg{projpred}: for LOO-CV
+#'   as the \code{"loo"} criterion, for K-fold CV as the \code{"kfold"}
+#'   criterion (then the \code{"loo"} criterion is the LOO without validated
+#'   search). This elpd includes the selection of the predictor terms (the
+#'   search runs again in each fold), but not the choice of \code{nterms}. The
+#'   values come from the evaluation draws of \code{cv_varsel}. \code{p_loo}
+#'   (\code{p_kfold}) is the lpd of the projected draws minus the elpd, so it
+#'   mixes two sets of draws and includes the optimism of the selection. The
+#'   object has no Pareto k diagnostics and no MCSE: check the Pareto k
+#'   warnings of \code{cv_varsel}. \code{cv_varsel} must run with the option
+#'   \code{projpred.mlvl_pred_new = FALSE} (the default); if the option is
+#'   \code{TRUE} now and the submodel has group-level terms, the result
+#'   stores the LOO without validated search. In all other cases, the stored
+#'   LOO is the LOO without validated search (see below). For a
+#'   \code{projection} object, the stored LOO is always the LOO without
+#'   validated search; use the \code{vsel} method for the validated elpd.
 #'
-#'   For a \code{brmsfit_projection}, \code{loo} returns the stored LOO object
-#'   (also for \code{loo_predict}, \code{loo_epred}, \code{loo_linpred} and the
-#'   LOO-PIT). \code{update}, \code{waic}, \code{kfold}, \code{psis},
-#'   \code{reloo}, \code{loo_moment_match}, \code{loo_subsample},
-#'   \code{loo_R2}, \code{model_weights} and \code{loo_model_weights} stop
-#'   with an error, also when the \code{brmsfit_projection} is a further model
-#'   in the call.
+#'   The LOO without validated search uses the importance ratios of the
+#'   reference model (\eqn{1 / p(y_i | \theta^{ref})}) and the log likelihood
+#'   of the projected draws. These are the weights of the \pkg{projpred} LOO
+#'   without validated search: the Pareto smoothing uses \code{r_eff = 1}, as
+#'   \pkg{projpred} does. The effective sample sizes and the MCSE use the
+#'   relative efficiency of the chains. This LOO does not include the
+#'   selection of the submodel.
+#'
+#'   For a \code{brmsfit_projection}, \code{loo} returns the stored LOO
+#'   object. \code{loo_predict}, \code{loo_epred}, \code{loo_linpred} and the
+#'   LOO-PIT use the importance ratios of the LOO without validated search,
+#'   also when the stored LOO is the validated one; these do not include the
+#'   selection of the submodel. \code{model_weights} with
+#'   \code{weights = "loo"} uses the stored LOO. \code{update}, \code{waic},
+#'   \code{kfold}, \code{psis}, \code{reloo}, \code{loo_moment_match},
+#'   \code{loo_subsample}, \code{loo_R2}, \code{loo_model_weights} and the
+#'   other \code{model_weights} methods stop with an error, also when the
+#'   \code{brmsfit_projection} is a further model in the call. The validated
+#'   elpd object does not work in \code{\link[loo:loo_compare]{loo_compare}}
+#'   together with a subsampled LOO (\code{"loo_subsample"} criterion) and
+#'   not in \code{\link[loo:loo_model_weights]{loo::loo_model_weights}}.
 #'
 #'   Not supported: multivariate models, families other than
 #'   \code{gaussian}, \code{bernoulli}, \code{binomial}, \code{poisson},
@@ -69,8 +112,34 @@ as_brmsfit <- function(x, ...) {
 #' @export
 as_brmsfit.projection <- function(x, loo = TRUE, ...) {
   require_package("projpred", version = "3.0.0")
-  prj <- x
+  projection_to_brmsfit(x, loo = as_one_logical(loo))
+}
+
+#' @rdname as_brmsfit
+#' @export
+as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = 400, loo = TRUE, ...) {
+  require_package("projpred", version = "3.0.0")
   loo <- as_one_logical(loo)
+  dots <- list(...)
+  if (!is.null(dots[["nclusters"]])) {
+    stop2("Argument 'nclusters' is not supported; use 'ndraws'.")
+  }
+  if (isFALSE(dots[["refit_prj"]])) {
+    stop2("'refit_prj = FALSE' is not supported (it reuses the clustered ",
+          "draws of the search).")
+  }
+  prj <- projpred::project(x, nterms = nterms, ndraws = ndraws, ...)
+  if (!inherits(prj, "projection")) {
+    stop2("Use a single value of 'nterms'.")
+  }
+  projection_to_brmsfit(prj, loo = loo, vsel = x)
+}
+
+# convert a projection into a brmsfit_projection
+# @param prj a projpred projection object
+# @param loo store a LOO object?
+# @param vsel the vsel object of the projection or NULL
+projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   refm <- prj$refmodel
   fit <- refm$fit
   if (!is.brmsfit(fit)) {
@@ -137,9 +206,128 @@ as_brmsfit.projection <- function(x, loo = TRUE, ...) {
   )
   class(fit_sub) <- c("brmsfit_projection", class(fit_sub))
   if (loo) {
-    fit_sub$criteria$loo <- projection_loo(fit_sub, fit, ch$ref_ids, ch$chain)
+    loo_is <- projection_loo(fit_sub, fit, ch$ref_ids, ch$chain)
+    fit_sub$criteria$loo <- loo_is
+    k <- validated_size(vsel, pred_terms)
+    loo_val <- NULL
+    if (!is.null(k)) {
+      loo_val <- projection_loo_validated(fit_sub, vsel, k, loo_is)
+    }
+    if (!is.null(loo_val)) {
+      if (identical(vsel$cv_method, "kfold")) {
+        fit_sub$criteria$kfold <- loo_val
+      } else {
+        fit_sub$criteria$loo <- loo_val
+      }
+    }
   }
   fit_sub
+}
+
+# message that the stored LOO is the LOO without validated search
+message_nonvalidated <- function(reason) {
+  message("The stored LOO does not include the selection of the submodel (",
+          reason, ").")
+  invisible(NULL)
+}
+
+# size of the submodel if 'vsel' has validated cross-validation results for
+# it, otherwise NULL (with a message that says why)
+validated_size <- function(vsel, pred_terms) {
+  if (is.null(vsel)) {
+    return(NULL)
+  }
+  k <- length(pred_terms)
+  if (is.null(vsel$cv_method)) {
+    return(message_nonvalidated("varsel() results"))
+  }
+  if (!isTRUE(vsel$validate_search)) {
+    return(message_nonvalidated("no validated search results"))
+  }
+  if (!is.null(vsel$nloo) && vsel$nloo < vsel$nobs_train) {
+    return(message_nonvalidated(paste0(
+      "subsampled LOO: nloo = ", vsel$nloo, " < ", vsel$nobs_train
+    )))
+  }
+  if (!setequal(pred_terms, vsel$predictor_ranking[seq_len(k)])) {
+    return(message_nonvalidated(
+      "the predictor terms are not the first terms of the predictor ranking"
+    ))
+  }
+  if (any(grepl("|", pred_terms, fixed = TRUE)) &&
+      isTRUE(getOption("projpred.mlvl_pred_new", FALSE))) {
+    return(message_nonvalidated(
+      "option projpred.mlvl_pred_new = TRUE with group-level terms"
+    ))
+  }
+  if (k + 1 > length(vsel$summaries$sub)) {
+    return(message_nonvalidated(
+      "no cross-validation results for this submodel size"
+    ))
+  }
+  k
+}
+
+# LOO or K-fold object with the validated pointwise elpd of submodel size
+# 'k' from a projpred vsel object, or NULL (with a message)
+# @param loo_is the LOO object without validated search; its importance
+#   sampling object is kept for loo_predict() and the LOO-PIT
+projection_loo_validated <- function(fit_sub, vsel, k, loo_is) {
+  elpd <- vsel$summaries$sub[[k + 1]]$lppd
+  n <- nobs(fit_sub)
+  if (length(elpd) != n || anyNA(elpd)) {
+    return(message_nonvalidated(paste0(
+      "the projpred results do not have one validated elpd value for each ",
+      "of the ", n, " observations"
+    )))
+  }
+  ll <- log_lik(fit_sub)
+  lpd <- apply(ll, 2, log_mean_exp)
+  is_kfold <- identical(vsel$cv_method, "kfold")
+  sfx <- if (is_kfold) "kfold" else "loo"
+  pointwise <- cbind(elpd, NA_real_, lpd - elpd, -2 * elpd)
+  colnames(pointwise) <- c(
+    paste0("elpd_", sfx), paste0("mcse_elpd_", sfx), paste0("p_", sfx),
+    paste0(sfx, "ic")
+  )
+  est_cols <- colnames(pointwise)[-2]
+  estimates <- t(apply(pointwise[, est_cols, drop = FALSE], 2, function(v) {
+    c(Estimate = sum(v), SE = sqrt(length(v) * stats::var(v)))
+  }))
+  out <- list(estimates = estimates, pointwise = pointwise)
+  if (is_kfold) {
+    class(out) <- c("projpred_loo", "kfold", "loo")
+    attr(out, "K") <- vsel$K
+  } else {
+    out$psis_object <- loo_is$psis_object
+    class(out) <- c("projpred_loo", "loo")
+  }
+  attr(out, "dims") <- dim(ll)
+  attr(out, "cv_method") <- vsel$cv_method
+  attr(out, "nterms") <- k
+  attr(out, "yhash") <- attr(loo_is, "yhash")
+  out
+}
+
+#' @export
+print.projpred_loo <- function(x, digits = 1, ...) {
+  cv <- if (identical(attr(x, "cv_method"), "kfold")) {
+    paste0(attr(x, "K"), "-fold CV")
+  } else {
+    "LOO-CV"
+  }
+  dims <- attr(x, "dims")
+  cat(paste0(
+    "\nCross-validated elpd from projpred (", cv, " with validated search, ",
+    "submodel size ", attr(x, "nterms"), ").\n",
+    dims[2], " observations; the lpd in p_", if (inherits(x, "kfold")) "kfold"
+    else "loo", " uses the ", dims[1], " projected draws.\n",
+    "The elpd includes the selection of the predictor terms. ",
+    "No Pareto k diagnostics\n",
+    "(see the Pareto k warnings of projpred::cv_varsel()).\n\n"
+  ))
+  print(round(x$estimates, digits))
+  invisible(x)
 }
 
 #' @rdname as_brmsfit
