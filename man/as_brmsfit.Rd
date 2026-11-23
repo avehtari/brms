@@ -134,7 +134,8 @@ loo_compare(fit, fit_prj, criterion = "kfold")
   selection of the submodel. \code{model_weights} with
   \code{weights = "loo"} uses the stored LOO. \code{update}, \code{waic},
   \code{kfold}, \code{psis}, \code{reloo}, \code{loo_moment_match},
-  \code{loo_subsample}, \code{loo_R2}, \code{loo_model_weights} and the
+  \code{loo_subsample}, \code{loo_R2}, \code{loo_model_weights},
+  \code{bridge_sampler}, \code{post_prob}, \code{bayes_factor} and the
   other \code{model_weights} methods stop with an error, also when the
   \code{brmsfit_projection} is a further model in the call. The validated
   elpd object does not work in \code{\link[loo:loo_compare]{loo_compare}}

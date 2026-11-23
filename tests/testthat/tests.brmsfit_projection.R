@@ -456,6 +456,17 @@ test_that("brmsfit_projection objects refuse invalid methods", {
   expect_error(model_weights(fit_prj, fit_gauss, weights = "waic"), msg)
   expect_error(SW(model_weights(fit_gauss, fit_prj)), msg)
   expect_error(SW(model_weights(fit_gauss, fit_prj, weights = "waic")), msg)
+  # no marginal likelihood for projected draws
+  msg_bs <- "Bridge sampling .* is not available"
+  expect_error(bridge_sampler(fit_prj), msg_bs)
+  expect_error(post_prob(fit_prj, fit_gauss), msg_bs)
+  expect_error(bayes_factor(fit_prj, fit_gauss), msg_bs)
+  expect_error(model_weights(fit_prj, fit_gauss, weights = "bma"), msg)
+  expect_error(add_criterion(fit_prj, "marglik"), msg)
+  # a stored marglik criterion avoids the bridge sampling of the first model
+  fit_gm <- fit_gauss
+  fit_gm$criteria$marglik <- structure(list(logml = -100), class = "bridge")
+  expect_error(post_prob(fit_gm, fit_prj), msg_bs)
   expect_error(loo(fit_prj, moment_match = TRUE), msg)
   expect_error(loo(fit_prj, newdata = dat), msg)
   expect_error(loo(fit_prj, fit_gauss), "takes one model")
