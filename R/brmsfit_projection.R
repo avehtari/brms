@@ -927,9 +927,19 @@ loo_R2.brmsfit_projection <- function(object, ...) {
   stop_projection("loo_R2()")
 }
 
+# model_weights() with weights = "loo" uses the stored LOO objects
 #' @export
-model_weights.brmsfit_projection <- function(x, ...) {
-  stop_projection("model_weights()")
+model_weights.brmsfit_projection <- function(x, ..., weights = "stacking",
+                                             model_names = NULL) {
+  method <- validate_weights_method(weights)
+  if (method != "loo") {
+    stop_projection(paste0("model_weights() with weights = '", method, "'"))
+  }
+  # the names of the models in the call of the user
+  if (is.null(model_names)) {
+    model_names <- names(split_dots(x, ...)$models)
+  }
+  model_weights.brmsfit(x, ..., weights = weights, model_names = model_names)
 }
 
 #' @export
