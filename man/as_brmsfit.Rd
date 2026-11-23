@@ -154,10 +154,14 @@ loo_compare(fit, fit_prj, criterion = "kfold")
   \pkg{brms}. The submodel uses the stored bases of the reference model
   fit. The SDs of the smooth terms (\code{sds_*}) are point estimates
   from the smoothing parameters of each projected draw (see
-  \code{\link[projpred:as.matrix.projection]{projpred::as.matrix.projection}});
-  they can be \code{NA}, for example if the submodel reproduces the
-  reference model exactly. A smooth term that overlaps another one (for
-  example \code{t2(x, z)} next to \code{s(x)}) is not supported.
+  \code{\link[projpred:as.matrix.projection]{as.matrix}} of
+  \pkg{projpred}); they can be \code{NA}, for example if the submodel
+  reproduces the reference model exactly. Then \code{summary} shows
+  \code{NA} for these SDs; the predictions do not use them. A smooth term
+  that overlaps another one (for example \code{t2(x, z)} next to
+  \code{s(x)}) is not supported. User-specified \code{knots} are not
+  supported, because \pkg{projpred} fits the submodels with the default
+  knots.
 }
 \examples{
 \dontrun{

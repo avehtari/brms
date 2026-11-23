@@ -131,10 +131,14 @@
 #'   \pkg{brms}. The submodel uses the stored bases of the reference model
 #'   fit. The SDs of the smooth terms (\code{sds_*}) are point estimates
 #'   from the smoothing parameters of each projected draw (see
-#'   \code{\link[projpred:as.matrix.projection]{projpred::as.matrix.projection}});
-#'   they can be \code{NA}, for example if the submodel reproduces the
-#'   reference model exactly. A smooth term that overlaps another one (for
-#'   example \code{t2(x, z)} next to \code{s(x)}) is not supported.
+#'   \code{\link[projpred:as.matrix.projection]{as.matrix}} of
+#'   \pkg{projpred}); they can be \code{NA}, for example if the submodel
+#'   reproduces the reference model exactly. Then \code{summary} shows
+#'   \code{NA} for these SDs; the predictions do not use them. A smooth term
+#'   that overlaps another one (for example \code{t2(x, z)} next to
+#'   \code{s(x)}) is not supported. User-specified \code{knots} are not
+#'   supported, because \pkg{projpred} fits the submodels with the default
+#'   knots.
 #'
 #' @return An object of class \code{c("brmsfit_projection", "brmsfit")}.
 #'
@@ -226,16 +230,16 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   fml_sub <- projection_formula(bform$formula, pred_terms, fam$family)
   fit_sub <- brm(
     fml_sub, data = fit$data, family = fam, data2 = fit$data2,
-    knots = get_knots(fit$data), empty = TRUE, silent = 2, refresh = 0
+    empty = TRUE, silent = 2, refresh = 0
   )
   fit_sub <- projection_copy_sm_basis(fit_sub, fit)
   draws <- as.matrix(prj, nm_scheme = "brms")
-  projection_check_sm_draws(draws, fit_sub)
   colnames(draws) <- rename_projection_b(colnames(draws))
   # Correlations of singular fits can exceed [-1, 1] by rounding errors.
   is_cor <- grepl("^cor_", colnames(draws))
   draws[, is_cor] <- pmin(pmax(draws[, is_cor], -1), 1)
   expected <- projection_par_names(fit_sub)
+  projection_check_sm_draws(colnames(draws), expected)
   missing_nms <- setdiff(expected, colnames(draws))
   unused_nms <- setdiff(colnames(draws), expected)
   if (length(missing_nms) || length(unused_nms)) {
@@ -582,25 +586,26 @@ projection_copy_sm_basis <- function(fit_sub, fit) {
 
 # stop with a clear message if the projected draws do not have the
 # parameters of the smooth terms of the submodel
-# @param draws the output of as.matrix() of the projection
-projection_check_sm_draws <- function(draws, fit_sub) {
-  smf <- frame_sm(brmsterms(formula(fit_sub))$dpars$mu, fit_sub$data)
-  if (!has_rows(smf)) {
+# @param nms the names of the projected draws
+# @param expected the output of projection_par_names()
+projection_check_sm_draws <- function(nms, expected) {
+  sm_expected <- grep("^(bs|sds|s)_", expected, value = TRUE)
+  if (!length(sm_expected)) {
     return(invisible(NULL))
   }
-  nms <- colnames(draws)
   if (!any(grepl("^(bs|s)_", nms))) {
-    stop2("The projected draws of the smooth terms are not in the basis of ",
-          "brms. Smooth terms need a projpred version that gives them in ",
-          "this basis.")
+    stop2("projpred gave the projected draws of the smooth terms in the ",
+          "mgcv basis, not in the basis of brms (see the warnings of ",
+          "projpred). This happens with projpred versions that do not give ",
+          "the brms basis, and if projpred cannot match the basis of the ",
+          "reference model fit (for example with user-specified knots).")
   }
-  sds_nms <- paste0("sds_", rep(smf$label, smf$nbases), "_",
-                    ulapply(smf$nbases, seq_len))
-  if (!all(sds_nms %in% nms)) {
-    stop2("The projected draws have no SD parameters for the smooth ",
-          "term(s) ", collapse_comma(setdiff(sds_nms, nms)), ". projpred ",
-          "gives no SDs for a smooth term that overlaps another one (for ",
-          "example t2(x, z) next to s(x)).")
+  missing_nms <- setdiff(sm_expected, nms)
+  if (length(missing_nms)) {
+    stop2("projpred gave no projected draws for the smooth term ",
+          "parameter(s) ", collapse_comma(missing_nms), " (see the ",
+          "warnings of projpred). For example, projpred gives no SDs for a ",
+          "smooth term that overlaps another one (t2(x, z) next to s(x)).")
   }
   invisible(NULL)
 }
@@ -623,13 +628,15 @@ projection_par_names <- function(fit) {
   # smooth terms of 'mu', as in rename_sm()
   smf <- frame_sm(brmsterms(formula(fit))$dpars$mu, fit$data)
   if (has_rows(smf)) {
-    out <- c(out, paste0("bs_", colnames(sdata$Xs)))
+    if (length(colnames(sdata$Xs))) {
+      out <- c(out, paste0("bs_", colnames(sdata$Xs)))
+    }
     for (i in seq_rows(smf)) {
+      lab_k <- paste0(smf$label[i], "_", seq_len(smf$nbases[i]))
+      out <- c(out, paste0("sds_", lab_k))
       for (k in seq_len(smf$nbases[i])) {
-        lab_k <- paste0(smf$label[i], "_", k)
         n_k <- NCOL(sdata[[paste0("Zs_", i, "_", k)]])
-        out <- c(out, paste0("sds_", lab_k),
-                 paste0("s_", lab_k, "[", seq_len(n_k), "]"))
+        out <- c(out, paste0("s_", lab_k[k], "[", seq_len(n_k), "]"))
       }
     }
   }
