@@ -122,9 +122,19 @@
 #'   \code{gaussian}, \code{bernoulli}, \code{binomial}, \code{poisson},
 #'   \code{categorical} and \code{cumulative}, addition terms other than
 #'   \code{trials} and \code{weights}, the latent projection, clustered
-#'   projected draws, and smooth, Gaussian-process, \code{mo}, \code{me},
-#'   \code{mi} and \code{cs} terms. The submodel uses the default priors and
-#'   formula settings of \pkg{brms}.
+#'   projected draws, and \code{te}, \code{ti}, Gaussian-process, \code{mo},
+#'   \code{me}, \code{mi} and \code{cs} terms. The submodel uses the default
+#'   priors and formula settings of \pkg{brms}.
+#'
+#'   Smooth terms (\code{s} and \code{t2}) need a \pkg{projpred} version
+#'   that gives the projected draws of smooth terms in the basis of
+#'   \pkg{brms}. The submodel uses the stored bases of the reference model
+#'   fit. The SDs of the smooth terms (\code{sds_*}) are point estimates
+#'   from the smoothing parameters of each projected draw (see
+#'   \code{\link[projpred:as.matrix.projection]{projpred::as.matrix.projection}});
+#'   they can be \code{NA}, for example if the submodel reproduces the
+#'   reference model exactly. A smooth term that overlaps another one (for
+#'   example \code{t2(x, z)} next to \code{s(x)}) is not supported.
 #'
 #' @return An object of class \code{c("brmsfit_projection", "brmsfit")}.
 #'
@@ -208,17 +218,19 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
           "supported: ", collapse_comma(ad_bad), ".")
   }
   pred_terms <- prj$predictor_terms
-  special_regex <- "(^|[^[:alnum:]_.])(s|t2|te|ti|gp|mo|me|mi|cs)\\("
+  special_regex <- "(^|[^[:alnum:]_.])(te|ti|gp|mo|me|mi|cs)\\("
   if (any(grepl(special_regex, pred_terms))) {
-    stop2("Smooth, Gaussian-process, mo(), me(), mi() and cs() terms are ",
-          "not supported.")
+    stop2("te(), ti(), Gaussian-process, mo(), me(), mi() and cs() terms ",
+          "are not supported.")
   }
   fml_sub <- projection_formula(bform$formula, pred_terms, fam$family)
   fit_sub <- brm(
     fml_sub, data = fit$data, family = fam, data2 = fit$data2,
-    empty = TRUE, silent = 2, refresh = 0
+    knots = get_knots(fit$data), empty = TRUE, silent = 2, refresh = 0
   )
+  fit_sub <- projection_copy_sm_basis(fit_sub, fit)
   draws <- as.matrix(prj, nm_scheme = "brms")
+  projection_check_sm_draws(draws, fit_sub)
   colnames(draws) <- rename_projection_b(colnames(draws))
   # Correlations of singular fits can exceed [-1, 1] by rounding errors.
   is_cor <- grepl("^cor_", colnames(draws))
@@ -549,6 +561,50 @@ offset_terms <- function(formula) {
   ulapply(idx, function(i) deparse0(vars[[i + 1]]))
 }
 
+# give the smooth terms of the submodel the stored bases of the reference
+# model fit, so that 'Xs' and 'Zs' are those of the reference model also if
+# the fit was made on another machine (mgcv smooths use a machine-specific
+# SVD) or with other defaults (older brms versions)
+projection_copy_sm_basis <- function(fit_sub, fit) {
+  sm_sub <- fit_sub$basis$dpars$mu$sm
+  if (!length(sm_sub)) {
+    return(fit_sub)
+  }
+  sm_ref <- fit$basis$dpars$mu$sm
+  idx <- match(rename(names(sm_sub)), rename(names(sm_ref)))
+  if (anyNA(idx)) {
+    stop2("The reference model fit has no stored basis for the smooth ",
+          "term(s) ", collapse_comma(names(sm_sub)[is.na(idx)]), ".")
+  }
+  fit_sub$basis$dpars$mu$sm <- setNames(sm_ref[idx], names(sm_sub))
+  fit_sub
+}
+
+# stop with a clear message if the projected draws do not have the
+# parameters of the smooth terms of the submodel
+# @param draws the output of as.matrix() of the projection
+projection_check_sm_draws <- function(draws, fit_sub) {
+  smf <- frame_sm(brmsterms(formula(fit_sub))$dpars$mu, fit_sub$data)
+  if (!has_rows(smf)) {
+    return(invisible(NULL))
+  }
+  nms <- colnames(draws)
+  if (!any(grepl("^(bs|s)_", nms))) {
+    stop2("The projected draws of the smooth terms are not in the basis of ",
+          "brms. Smooth terms need a projpred version that gives them in ",
+          "this basis.")
+  }
+  sds_nms <- paste0("sds_", rep(smf$label, smf$nbases), "_",
+                    ulapply(smf$nbases, seq_len))
+  if (!all(sds_nms %in% nms)) {
+    stop2("The projected draws have no SD parameters for the smooth ",
+          "term(s) ", collapse_comma(setdiff(sds_nms, nms)), ". projpred ",
+          "gives no SDs for a smooth term that overlaps another one (for ",
+          "example t2(x, z) next to s(x)).")
+  }
+  invisible(NULL)
+}
+
 # parameter names that the post-processing of 'fit' needs
 # built as in rename_pars()
 projection_par_names <- function(fit) {
@@ -563,6 +619,19 @@ projection_par_names <- function(fit) {
   }
   if (!is.null(sdata$nthres)) {
     out <- c(out, paste0("b_Intercept[", seq_len(sdata$nthres), "]"))
+  }
+  # smooth terms of 'mu', as in rename_sm()
+  smf <- frame_sm(brmsterms(formula(fit))$dpars$mu, fit$data)
+  if (has_rows(smf)) {
+    out <- c(out, paste0("bs_", colnames(sdata$Xs)))
+    for (i in seq_rows(smf)) {
+      for (k in seq_len(smf$nbases[i])) {
+        lab_k <- paste0(smf$label[i], "_", k)
+        n_k <- NCOL(sdata[[paste0("Zs_", i, "_", k)]])
+        out <- c(out, paste0("sds_", lab_k),
+                 paste0("s_", lab_k, "[", seq_len(n_k), "]"))
+      }
+    }
   }
   # group-level effects
   re <- fit$ranef

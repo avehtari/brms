@@ -145,9 +145,19 @@ loo_compare(fit, fit_prj, criterion = "kfold")
   \code{gaussian}, \code{bernoulli}, \code{binomial}, \code{poisson},
   \code{categorical} and \code{cumulative}, addition terms other than
   \code{trials} and \code{weights}, the latent projection, clustered
-  projected draws, and smooth, Gaussian-process, \code{mo}, \code{me},
-  \code{mi} and \code{cs} terms. The submodel uses the default priors and
-  formula settings of \pkg{brms}.
+  projected draws, and \code{te}, \code{ti}, Gaussian-process, \code{mo},
+  \code{me}, \code{mi} and \code{cs} terms. The submodel uses the default
+  priors and formula settings of \pkg{brms}.
+
+  Smooth terms (\code{s} and \code{t2}) need a \pkg{projpred} version
+  that gives the projected draws of smooth terms in the basis of
+  \pkg{brms}. The submodel uses the stored bases of the reference model
+  fit. The SDs of the smooth terms (\code{sds_*}) are point estimates
+  from the smoothing parameters of each projected draw (see
+  \code{\link[projpred:as.matrix.projection]{projpred::as.matrix.projection}});
+  they can be \code{NA}, for example if the submodel reproduces the
+  reference model exactly. A smooth term that overlaps another one (for
+  example \code{t2(x, z)} next to \code{s(x)}) is not supported.
 }
 \examples{
 \dontrun{
