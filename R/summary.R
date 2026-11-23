@@ -52,6 +52,9 @@ summary.brmsfit <- function(object, priors = FALSE, prob = 0.95,
 
   stan_args <- object$fit@stan_args[[1]]
   out$sampler <- paste0(stan_args$method, "(", stan_args$algorithm, ")")
+  if (is.brmsfit_projection(object)) {
+    out$sampler <- "projection"
+  }
   if (priors) {
     out$prior <- prior_summary(object, all = FALSE)
   }
@@ -329,8 +332,13 @@ print.brmssummary <- function(x, digits = 2,
     cat("\n")
   }
   if (!short) {
-    cat(paste0("Draws were sampled using ", x$sampler, ". "))
-    if (x$algorithm == "sampling") {
+    is_projection <- identical(x$sampler, "projection")
+    if (is_projection) {
+      cat("Draws were projected from the reference model. ")
+    } else {
+      cat(paste0("Draws were sampled using ", x$sampler, ". "))
+    }
+    if (x$algorithm == "sampling" || is_projection) {
       if (isTRUE(x$has_rhat)) {
         cat(paste0(
           "For each parameter, Bulk_ESS\n",
