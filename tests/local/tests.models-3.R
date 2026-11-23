@@ -142,6 +142,13 @@ test_that("Argument `incl_thres` works correctly for non-grouped thresholds",
     thres_minus_eta_ch, dim = c(nrow(thres), ncol(eta), ncol(thres))
   )
   expect_equivalent(thres_minus_eta, thres_minus_eta_ch)
+
+  # convert a projpred submodel with a group-level term into a brmsfit
+  prj <- projpred::project(fit, predictor_terms = c("treat", "(1 | subject)"),
+                           ndraws = 20)
+  fit_prj <- SM(as_brmsfit(prj))
+  expect_projection(fit_prj, prj)
+  expect_true("sd_subject__Intercept" %in% variables(fit_prj))
 }))
 
 test_that("hurdle_cumulative family works correctly", suppressWarnings({

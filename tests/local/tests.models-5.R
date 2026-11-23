@@ -227,6 +227,14 @@ test_that("projpred methods can be run", suppressWarnings({
   vs <- varsel(fit)
   expect_is(vs, "vsel")
 
+  # convert a submodel into a brmsfit
+  prj <- project(vs, nterms = 2, ndraws = 100)
+  fit_prj <- as_brmsfit(prj)
+  expect_projection(fit_prj, prj)
+  expect_equal(nchains(fit_prj), nchains(fit))
+  fit_vs <- SM(as_brmsfit(vs, nterms = 2, ndraws = 100))
+  expect_equal(fit_vs$projpred$predictor_terms, ranking(vs)$fulldata[1:2])
+
   # perform variable selection with cross-validation
   # takes very long and hence commented out
   # cv_vs <- cv_varsel(fit)
