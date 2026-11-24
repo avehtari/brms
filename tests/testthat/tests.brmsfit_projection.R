@@ -530,6 +530,19 @@ project_latent <- function(fit, terms, seed, ...) {
   )))
 }
 
+# If projpred has a response-scale log likelihood for the latent projection
+# (from brms versions that define it), it equals log_lik() of the result.
+expect_lpd_oscale <- function(fit_prj, prj) {
+  lpd <- suppressMessages(projpred::proj_linpred(
+    prj, transform = TRUE, integrated = FALSE
+  )$lpd)
+  if (all(is.na(lpd))) {
+    return(invisible(NULL))
+  }
+  keep <- fit_prj$projpred$draw_ids_prj
+  expect_equal(unname(log_lik(fit_prj)), sub_rows(lpd, keep))
+}
+
 fit_pois <- ref_fit_glm(cnt ~ x1 + x2 + offset(log(expo)), dat, poisson())
 
 test_that("as_brmsfit() converts latent projections with projpred's response scale", {
@@ -603,6 +616,7 @@ test_that("as_brmsfit() converts latent projections of other families", {
                  as.vector(as.matrix(fit, variable = "shape"))[ids_ref])
     pl <- suppressMessages(projpred::proj_linpred(prj, transform = FALSE))
     expect_equal(unname(posterior_linpred(fit_prj)), sub_rows(pl$pred, keep))
+    expect_lpd_oscale(fit_prj, prj)
   }
   # log likelihood from the projected coefficients and the reference
   # 'shape' draws, computed with the cl_ref of projpred
@@ -622,7 +636,9 @@ test_that("as_brmsfit() converts latent projections of other families", {
                           cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0),
                           aux = list(sigma = 0.4))
   for (fit in list(fit_ln, fit_gauss)) {
-    prj <- project_latent(fit, "x1", seed = 17)
+    # brms versions with response-scale functions pass 'sigma' as 'dis'
+    prj <- project_latent(fit, "x1", seed = 17,
+                          dis = rep(NA_real_, ndraws(fit)))
     expect_error(SW(as_brmsfit(prj)), "needs the projected dispersion")
     sigma_ref <- as.vector(as.matrix(fit, variable = "sigma"))
     prj <- project_latent(fit, "x1", seed = 17, dis = sigma_ref)
@@ -632,6 +648,7 @@ test_that("as_brmsfit() converts latent projections of other families", {
                  unname(prj$dis[keep]))
     pl <- projpred::proj_linpred(prj, transform = FALSE)
     expect_equal(unname(posterior_linpred(fit_prj)), sub_rows(pl$pred, keep))
+    expect_lpd_oscale(fit_prj, prj)
   }
 })
 
@@ -710,8 +727,20 @@ test_that("as_brmsfit() of a latent vsel stores the response-scale LOO", {
     fit_nb, latent = TRUE, cv_method = "kfold", cvfits = cvfits_nb,
     nterms_max = 1, seed = 5, verbose = FALSE
   )))
-  expect_message(fit_vnb <- SW(as_brmsfit(vs_nb, nterms = 1, ndraws = 100)),
-                 "no response-scale log likelihood")
+  lppd_nb <- vs_nb$summaries$sub[[2]]$oscale$lppd
+  if (all(is.na(lppd_nb))) {
+    # brms without response-scale functions for negbinomial()
+    expect_message(
+      fit_vnb <- SW(as_brmsfit(vs_nb, nterms = 1, ndraws = 100)),
+      "no response-scale log likelihood"
+    )
+    expect_null(fit_vnb$criteria$kfold)
+  } else {
+    fit_vnb <- SW(suppressMessages(as_brmsfit(vs_nb, nterms = 1,
+                                              ndraws = 100)))
+    expect_equal(unname(fit_vnb$criteria$kfold$pointwise[, "elpd_kfold"]),
+                 lppd_nb)
+  }
   expect_s3_class(fit_vnb$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
 })
 
