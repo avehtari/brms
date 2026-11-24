@@ -170,9 +170,11 @@ test_that("as_brmsfit() of a projection gives the projected draws", {
                sub_rows(projpred::proj_epred(prj, newdata = nd), keep))
 
   sm <- capture.output(print(summary(fit_prj)))
-  expect_true(any(grepl("Draws were projected from the reference model",
-                        sm, fixed = TRUE)))
-  expect_true(any(grepl("^\\(traditional projection\\)\\. For each", sm)))
+  expect_true(any(grepl(
+    "Draws were projected from the reference model (traditional projection).",
+    sm, fixed = TRUE
+  )))
+  expect_true(any(grepl("^For each parameter, Bulk_ESS and Tail_ESS", sm)))
 })
 
 test_that("as_brmsfit() of a projection keeps the offset of the reference", {
