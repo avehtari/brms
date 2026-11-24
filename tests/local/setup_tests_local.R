@@ -31,7 +31,10 @@ expect_projection <- function(fit_prj, prj) {
   }
   plain <- function(a) array(as.vector(a), dim = dim(a))
   testthat::expect_equal(plain(ep_b), plain(ep_p))
-  ll_p <- projpred::proj_linpred(prj, integrated = FALSE)$lpd
+  # for the latent projection, the log likelihood on the response scale
+  latent <- isTRUE(prj$refmodel$family$for_latent)
+  ll_p <- projpred::proj_linpred(prj, integrated = FALSE,
+                                 transform = latent)$lpd
   testthat::expect_equal(unname(log_lik(fit_prj)),
                          unname(ll_p[keep, , drop = FALSE]))
   testthat::expect_s3_class(loo(fit_prj), "loo")
