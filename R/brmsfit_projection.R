@@ -135,14 +135,20 @@
 #'   \code{bernoulli}, \code{binomial}, \code{poisson}, \code{cumulative},
 #'   \code{negbinomial}, \code{weibull} and \code{lognormal} with the latent
 #'   projection. Addition terms: \code{trials} and \code{weights}, and
-#'   \code{cens} with the latent projection (the traditional projection of
-#'   \pkg{projpred} ignores the censoring). With \code{cens}, \code{log_lik}
-#'   and the LOO without validated search use the censoring, as for other
-#'   \code{brmsfit} objects. The validated elpd of a \code{vsel} object is
-#'   stored only if the response-scale log likelihood of the latent
-#'   projection uses the censoring (it has the attribute \code{cens_var}, see
+#'   \code{cens} and \code{trunc} with the latent projection (the
+#'   traditional projection of \pkg{projpred} ignores the censoring and the
+#'   truncation). With \code{cens} and \code{trunc}, \code{log_lik} and the
+#'   LOO without validated search use the censoring and the truncation, and
+#'   \code{posterior_epred} and \code{posterior_predict} use the truncation,
+#'   as for other \code{brmsfit} objects. With \code{cens}, the validated
+#'   elpd of a \code{vsel} object is stored only if the response-scale log
+#'   likelihood of the latent projection uses the censoring (it has the
+#'   attribute \code{cens_var}, see
 #'   \code{\link[projpred:extend_family]{projpred::extend_family}}) and
-#'   there is no interval censoring.
+#'   there is no interval censoring. With \code{trunc}, it is stored only if
+#'   the response-scale log likelihood comes from \pkg{brms}, which uses the
+#'   truncation. Versions of \pkg{brms} that define it do so only if the
+#'   bounds are the same for all observations.
 #'   Not supported: multivariate models, other families, other addition
 #'   terms, \code{cumulative}
 #'   thresholds other than \code{"flexible"}, clustered projected
@@ -249,7 +255,7 @@ as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = 400, loo = TRUE,
   latent <- if (is.null(latent)) latent_search else as_one_logical(latent)
   if (latent == latent_search) {
     if (is.brmsfit(x$refmodel$fit)) {
-      check_projection_cens(formula(x$refmodel$fit), latent)
+      check_projection_ad(formula(x$refmodel$fit), latent)
     }
     prj <- projpred::project(x, nterms = nterms, ndraws = ndraws, ...)
     if (!inherits(prj, "projection")) {
@@ -271,13 +277,36 @@ as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = 400, loo = TRUE,
   out
 }
 
-# stop if the reference model has cens() and the projection is not latent
-check_projection_cens <- function(bform, latent) {
-  if (!latent && "cens" %in% names(brmsterms(bform)$adforms)) {
-    stop2("cens() is supported only with the latent projection (the ",
-          "traditional projection of projpred ignores the censoring).")
+# stop if the reference model has cens() or trunc() and the projection is
+# not latent
+check_projection_ad <- function(bform, latent) {
+  ad <- intersect(c("cens", "trunc"), names(brmsterms(bform)$adforms))
+  if (!latent && length(ad)) {
+    what <- c(cens = "censoring", trunc = "truncation")[ad]
+    stop2(paste0(ad, "()", collapse = " and "),
+          if (length(ad) > 1L) " are" else " is",
+          " supported only with the latent projection (the traditional ",
+          "projection of projpred ignores ",
+          paste("the", what, collapse = " and "), ").")
   }
   invisible(NULL)
+}
+
+# NULL if the validated elpd of 'vsel' can be used for a model with trunc(),
+# otherwise the reason for the LOO without validated search: only the
+# response-scale functions of brms use the truncation
+trunc_validated_reason <- function(vsel) {
+  fit <- vsel$refmodel$fit
+  if (!"trunc" %in% names(brmsterms(formula(fit))$adforms)) {
+    return(NULL)
+  }
+  ll_fun <- vsel$refmodel$family$latent_ll_oscale
+  if (!is.function(ll_fun) ||
+      !identical(topenv(environment(ll_fun)), asNamespace("brms"))) {
+    return(paste0("the response-scale log likelihood does not come from ",
+                  "brms; only the brms functions use trunc()"))
+  }
+  NULL
 }
 
 # NULL if the validated elpd of 'vsel' can be used for a model with cens(),
@@ -338,7 +367,7 @@ project_other_approach <- function(vsel, latent, nterms, ndraws, ...) {
     stop2("The latent projection of family '", fam$family, "' is ",
           "supported only with the identity link.")
   }
-  check_projection_cens(formula(fit), latent)
+  check_projection_ad(formula(fit), latent)
   dots <- list(...)
   terms <- dots[["predictor_terms"]]
   dots[["predictor_terms"]] <- NULL
@@ -410,11 +439,11 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
           "Use projpred::project() with 'ndraws' instead of 'nclusters'.")
   }
   ad_nms <- names(brmsterms(bform)$adforms)
-  check_projection_cens(bform, latent)
-  ad_bad <- setdiff(ad_nms, c("trials", "weights", "cens"))
+  check_projection_ad(bform, latent)
+  ad_bad <- setdiff(ad_nms, c("trials", "weights", "cens", "trunc"))
   if (length(ad_bad)) {
-    stop2("Addition terms other than trials(), weights() and cens() are not ",
-          "supported: ", collapse_comma(ad_bad), ".")
+    stop2("Addition terms other than trials(), weights(), cens() and ",
+          "trunc() are not supported: ", collapse_comma(ad_bad), ".")
   }
   pred_terms <- prj$predictor_terms
   special_regex <- "(^|[^[:alnum:]_.])(te|ti|gp|mo|me|mi|cs)\\("
@@ -524,6 +553,9 @@ validated_info <- function(vsel, pred_terms) {
     return(message_nonvalidated("no validated search results"))
   }
   reason <- cens_validated_reason(vsel)
+  if (is.null(reason)) {
+    reason <- trunc_validated_reason(vsel)
+  }
   if (!is.null(reason)) {
     return(message_nonvalidated(reason))
   }

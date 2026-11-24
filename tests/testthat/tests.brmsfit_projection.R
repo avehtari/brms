@@ -976,3 +976,102 @@ test_that("as_brmsfit() supports cens() with the latent projection", {
   expect_error(as_brmsfit(vs_gc, nterms = 1, latent = FALSE),
                "cens\\(\\) is supported only with the latent")
 })
+
+test_that("as_brmsfit() supports trunc() with the latent projection", {
+  # gaussian truncated at 0; 'sigma' is the projected 'dis'
+  fit_gt <- ref_fit_glm(ypos | trunc(lb = 0) ~ x1 + x2, dat, gaussian(),
+                        glm_formula = ypos ~ x1 + x2)
+  sigma_ref <- as.vector(as.matrix(fit_gt, variable = "sigma"))
+  prj <- project_latent(fit_gt, "x1", seed = 40, dis = sigma_ref)
+  fit_prj <- SW(as_brmsfit(prj))
+  expect_match(deparse1(formula(fit_prj)$formula), "trunc(lb = 0)",
+               fixed = TRUE)
+  keep <- fit_prj$projpred$draw_ids_prj
+  # log likelihood with the truncation, from the projected draws
+  mu <- unname(posterior_linpred(fit_prj))
+  sigma <- unname(prj$dis[keep])
+  y <- matrix(dat$ypos, nrow(mu), n, byrow = TRUE)
+  ll <- dnorm(y, mu, sigma, log = TRUE) -
+    pnorm(0, mu, sigma, lower.tail = FALSE, log.p = TRUE)
+  expect_equal(unname(log_lik(fit_prj)), ll)
+  expect_lpd_oscale(fit_prj, prj)
+  expect_s3_class(fit_prj$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+  expect_true(all(posterior_predict(fit_prj) >= 0))
+  # the mean of the normal distribution truncated at 0
+  expect_equal(unname(posterior_epred(fit_prj)),
+               mu + sigma * dnorm(mu / sigma) / pnorm(mu / sigma))
+
+  # The validated elpd only if the response-scale log likelihood is that of
+  # brms (which uses the truncation). K-fold CV, because the latent LOO of
+  # projpred needs a response-scale log likelihood.
+  is_brms_fun <- function(f) {
+    is.function(f) && identical(topenv(environment(f)), asNamespace("brms"))
+  }
+  msg_trunc <- "only the brms functions use trunc\\(\\)"
+  K <- 4
+  folds <- rep(seq_len(K), length.out = n)
+  kfold_latent <- function(formula, family, glm_formula, ...) {
+    fit <- ref_fit_glm(formula, dat, family, glm_formula = glm_formula)
+    cvfits <- lapply(seq_len(K), function(k) {
+      ref_fit_glm(formula, dat[folds != k, ], family, seed = k + 10,
+                  glm_formula = glm_formula)
+    })
+    attr(cvfits, "folds") <- folds
+    SW(suppressMessages(projpred::cv_varsel(
+      fit, latent = TRUE, cv_method = "kfold", cvfits = cvfits,
+      nterms_max = 1, seed = 41, verbose = FALSE, ...
+    )))
+  }
+  # gaussian: projpred has no response-scale log likelihood
+  vs_gt <- kfold_latent(ypos | trunc(lb = 0) ~ x1 + x2, gaussian(),
+                        ypos ~ x1 + x2, dis = sigma_ref)
+  # poisson: projpred's response-scale log likelihood ignores trunc()
+  dat$ub <- max(dat$cnt) + 2
+  vs_pt <- kfold_latent(cnt | trunc(ub = ub) ~ x1 + x2, poisson(),
+                        cnt ~ x1 + x2)
+  for (vs in list(vs_gt, vs_pt)) {
+    lppd <- vs$summaries$sub[[2]]$oscale$lppd
+    if (is_brms_fun(vs$refmodel$family$latent_ll_oscale)) {
+      fit_v <- SW(suppressMessages(as_brmsfit(vs, nterms = 1, ndraws = 100)))
+      expect_equal(unname(fit_v$criteria$kfold$pointwise[, "elpd_kfold"]),
+                   lppd)
+      # the response-scale log likelihood of brms uses the truncation
+      prj_v <- SW(suppressMessages(projpred::project(
+        vs$refmodel, predictor_terms = "x1", ndraws = 100, seed = 43
+      )))
+      expect_lpd_oscale(SW(as_brmsfit(prj_v, loo = FALSE)), prj_v)
+    } else {
+      expect_message(
+        fit_v <- SW(as_brmsfit(vs, nterms = 1, ndraws = 100)), msg_trunc
+      )
+      expect_null(fit_v$criteria$kfold)
+      expect_s3_class(fit_v$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+    }
+  }
+  vs_fake <- function(fit, ll_fun) {
+    list(refmodel = list(fit = fit, family = list(latent_ll_oscale = ll_fun)))
+  }
+  ll_brms <- function(...) NULL
+  environment(ll_brms) <- asNamespace("brms")
+  expect_null(brms:::trunc_validated_reason(vs_fake(fit_gt, ll_brms)))
+  expect_match(
+    brms:::trunc_validated_reason(vs_fake(fit_gt, function(...) 1)),
+    msg_trunc
+  )
+  expect_match(brms:::trunc_validated_reason(vs_fake(fit_gt, NULL)),
+               msg_trunc)
+  expect_null(brms:::trunc_validated_reason(vs_fake(fit_pois, NULL)))
+
+  # the traditional projection ignores the truncation: refused
+  prj_tr <- SW(projpred::project(fit_gt, predictor_terms = "x1",
+                                 ndraws = 100, seed = 42))
+  expect_error(as_brmsfit(prj_tr),
+               "trunc\\(\\) is supported only with the latent")
+  expect_error(as_brmsfit(vs_gt, nterms = 1, latent = FALSE),
+               "trunc\\(\\) is supported only with the latent")
+  expect_error(
+    brms:::check_projection_ad(bf(ypos | cens(cc) + trunc(lb = 0) ~ x1),
+                               latent = FALSE),
+    "cens\\(\\) and trunc\\(\\) are .* the censoring and the truncation"
+  )
+})

@@ -161,14 +161,20 @@ loo_compare(fit, fit_prj, criterion = "kfold")
   \code{bernoulli}, \code{binomial}, \code{poisson}, \code{cumulative},
   \code{negbinomial}, \code{weibull} and \code{lognormal} with the latent
   projection. Addition terms: \code{trials} and \code{weights}, and
-  \code{cens} with the latent projection (the traditional projection of
-  \pkg{projpred} ignores the censoring). With \code{cens}, \code{log_lik}
-  and the LOO without validated search use the censoring, as for other
-  \code{brmsfit} objects. The validated elpd of a \code{vsel} object is
-  stored only if the response-scale log likelihood of the latent
-  projection uses the censoring (it has the attribute \code{cens_var}, see
+  \code{cens} and \code{trunc} with the latent projection (the
+  traditional projection of \pkg{projpred} ignores the censoring and the
+  truncation). With \code{cens} and \code{trunc}, \code{log_lik} and the
+  LOO without validated search use the censoring and the truncation, and
+  \code{posterior_epred} and \code{posterior_predict} use the truncation,
+  as for other \code{brmsfit} objects. With \code{cens}, the validated
+  elpd of a \code{vsel} object is stored only if the response-scale log
+  likelihood of the latent projection uses the censoring (it has the
+  attribute \code{cens_var}, see
   \code{\link[projpred:extend_family]{projpred::extend_family}}) and
-  there is no interval censoring.
+  there is no interval censoring. With \code{trunc}, it is stored only if
+  the response-scale log likelihood comes from \pkg{brms}, which uses the
+  truncation. Versions of \pkg{brms} that define it do so only if the
+  bounds are the same for all observations.
   Not supported: multivariate models, other families, other addition
   terms, \code{cumulative}
   thresholds other than \code{"flexible"}, clustered projected
