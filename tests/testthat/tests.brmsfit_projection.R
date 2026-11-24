@@ -145,6 +145,11 @@ test_that("as_brmsfit() of a projection gives the projected draws", {
     sort(c("b_Intercept", "b_fb", "b_fc", "b_x1", "sigma"))
   )
   expect_equal(fit_prj$projpred$predictor_terms, c("f", "x1"))
+  # print() shows the data name of the reference model fit
+  prj_dn <- prj
+  attr(prj_dn$refmodel$fit$data, "data_name") <- "dat"
+  pr_dn <- capture.output(print(SW(as_brmsfit(prj_dn, loo = FALSE))))
+  expect_true(any(grepl("Data: dat ", pr_dn, fixed = TRUE)))
   # the reference draw of each projected draw, from projpred
   keep <- fit_prj$projpred$draw_ids_prj
   ids_ref <- fit_prj$projpred$draw_ids_ref
@@ -379,6 +384,45 @@ test_that("as_brmsfit() of a vsel says when the LOO is not validated", {
     "not the first terms of the predictor ranking"
   )
   expect_s3_class(fit_other$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+})
+
+test_that("as_brmsfit() gives the LOO warnings only for the stored LOO", {
+  # a Pareto k warning of the LOO without validated search
+  loo_orig <- brms:::projection_loo
+  local_mocked_bindings(projection_loo = function(...) {
+    warning("Some Pareto k diagnostic values are too high (test).")
+    loo_orig(...)
+  })
+  pk <- "Pareto k diagnostic values are too high \\(test\\)"
+  prj <- projpred::project(fit_gauss, predictor_terms = "x1", ndraws = 100,
+                           seed = 22)
+  expect_warning(suppressMessages(as_brmsfit(prj)), pk)
+  # the 'loo' criterion is the validated elpd: no warning
+  expect_no_warning(suppressMessages(as_brmsfit(vs_val, nterms = 2,
+                                                ndraws = 100)))
+  # without validated search (the second term alone is not the first term
+  # of the ranking): the warning
+  expect_warning(
+    suppressMessages(as_brmsfit(vs_val, ndraws = 100,
+                                predictor_terms = vs_val$predictor_ranking[2])),
+    pk
+  )
+  # K-fold: the 'loo' criterion stays the LOO without validated search
+  vs_kf <- vs_val
+  vs_kf$cv_method <- "kfold"
+  vs_kf$K <- 4
+  fit_kf <- expect_warning(
+    suppressMessages(as_brmsfit(vs_kf, nterms = 2, ndraws = 100)), pk
+  )
+  expect_s3_class(fit_kf$criteria$kfold, "kfold")
+  # other warnings are not held
+  local_mocked_bindings(projection_loo = function(...) {
+    warning("other test warning")
+    loo_orig(...)
+  })
+  expect_warning(suppressMessages(as_brmsfit(vs_val, nterms = 2,
+                                             ndraws = 100)),
+                 "other test warning")
 })
 
 test_that("as_brmsfit() of a vsel refuses clustered projected draws", {
