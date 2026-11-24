@@ -109,7 +109,10 @@
 #'   without validated search: the Pareto smoothing uses \code{r_eff = 1}, as
 #'   \pkg{projpred} does. The effective sample sizes and the MCSE use the
 #'   relative efficiency of the chains. This LOO does not include the
-#'   selection of the submodel.
+#'   selection of the submodel. If the \code{"loo"} criterion is the
+#'   validated elpd, \code{as_brmsfit} does not give the Pareto k warnings of
+#'   this LOO. Its Pareto k values (used by \code{loo_predict} and the
+#'   LOO-PIT) are in \code{fit$criteria$loo$psis_object$diagnostics}.
 #'
 #'   For a \code{brmsfit_projection}, \code{loo} returns the stored LOO
 #'   object. \code{loo_predict}, \code{loo_epred}, \code{loo_linpred} and the
@@ -379,6 +382,8 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
     fml_sub, data = fit$data, family = fam, data2 = fit$data2,
     empty = TRUE, silent = 2, refresh = 0
   )
+  # the name of the data of the reference model, not 'fit$data'
+  attr(fit_sub$data, "data_name") <- get_data_name(fit$data)
   fit_sub <- projection_copy_sm_basis(fit_sub, fit)
   ch <- projection_chains(prj, fit)
   draws <- as.matrix(prj, nm_scheme = "brms")[ch$keep, , drop = FALSE]
@@ -408,13 +413,26 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   )
   class(fit_sub) <- c("brmsfit_projection", class(fit_sub))
   if (loo) {
-    loo_is <- projection_loo(fit_sub, fit, ch$ref_ids, ch$chain)
+    # Keep the Pareto k warnings of the LOO without validated search; give
+    # them only if the 'loo' criterion is this LOO.
+    warns <- list()
+    loo_is <- withCallingHandlers(
+      projection_loo(fit_sub, fit, ch$ref_ids, ch$chain),
+      warning = function(w) {
+        if (grepl("Pareto k", conditionMessage(w), fixed = TRUE)) {
+          warns[[length(warns) + 1L]] <<- w
+          invokeRestart("muffleWarning")
+        }
+      }
+    )
     fit_sub$criteria$loo <- loo_is
     val <- validated_info(vsel, pred_terms)
+    loo_validated <- FALSE
     if (!is.null(val)) {
       loo_val <- projection_loo_validated(fit_sub, fit, vsel, val, loo_is)
       if (!is.null(loo_val)) {
         fit_sub$criteria[[val$criterion]] <- loo_val
+        loo_validated <- val$criterion == "loo"
         if (val$criterion != "loo") {
           cmp <- if (val$criterion == "kfold") {
             "loo_compare(..., criterion = \"kfold\")"
@@ -425,6 +443,11 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
                   "the submodel. The validated elpd is the '",
                   val$criterion, "' criterion; compare it with ", cmp, ".")
         }
+      }
+    }
+    if (!loo_validated) {
+      for (w in warns) {
+        warning(w)
       }
     }
   }

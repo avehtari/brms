@@ -133,7 +133,10 @@ loo_compare(fit, fit_prj, criterion = "kfold")
   without validated search: the Pareto smoothing uses \code{r_eff = 1}, as
   \pkg{projpred} does. The effective sample sizes and the MCSE use the
   relative efficiency of the chains. This LOO does not include the
-  selection of the submodel.
+  selection of the submodel. If the \code{"loo"} criterion is the
+  validated elpd, \code{as_brmsfit} does not give the Pareto k warnings of
+  this LOO. Its Pareto k values (used by \code{loo_predict} and the
+  LOO-PIT) are in \code{fit$criteria$loo$psis_object$diagnostics}.
 
   For a \code{brmsfit_projection}, \code{loo} returns the stored LOO
   object. \code{loo_predict}, \code{loo_epred}, \code{loo_linpred} and the
