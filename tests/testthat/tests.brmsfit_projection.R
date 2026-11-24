@@ -297,6 +297,11 @@ test_that("as_brmsfit() of a vsel stores the validated LOO", {
   expect_equal(lo$diagnostics$pareto_k, as.vector(pk_ref))
   pr <- capture.output(print(lo))
   expect_true(any(grepl("with validated search, submodel size 2", pr)))
+  # the Pareto k threshold is at most 0.7, as in kfold()
+  lo_big <- lo
+  attr(lo_big, "dims")[1] <- 1e5
+  pr_big <- capture.output(print(lo_big))
+  expect_true(any(grepl("are > 0.7.", pr_big, fixed = TRUE)))
 
   # LOO predictions use the ratios of the LOO without validated search
   ll_ref <- log_lik(fit_gauss, draw_ids = fit_prj$projpred$draw_ids_ref)
