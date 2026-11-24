@@ -25,11 +25,18 @@
 #'   gives it.
 #' @param ndraws Number of projected draws (default 400). The draws are a
 #'   thinned subset of the reference model draws.
+#' @param latent For the \code{vsel} method, \code{NULL} or a logical value.
+#'   If \code{NULL} (the default), the projection onto the submodel uses the
+#'   projection approach of the search in \code{x}. If \code{TRUE}, it uses
+#'   the latent projection; if \code{FALSE}, the traditional (or, for
+#'   \code{categorical} and \code{cumulative}, the augmented-data)
+#'   projection. See section Details.
 #' @param ... For the \code{vsel} method, further arguments passed to
 #'   \code{\link[projpred:project]{projpred::project}}. If they include
 #'   \code{predictor_terms}, these terms replace \code{nterms}, and the
 #'   stored LOO is the LOO without validated search unless the terms are the
-#'   first terms of the predictor ranking. \code{nclusters} and
+#'   first terms of the predictor ranking (and \code{latent} is the approach
+#'   of the search). \code{nclusters} and
 #'   \code{refit_prj = FALSE} are not supported. Otherwise unused.
 #'
 #' @details Each projected draw comes from one draw of the reference model, so
@@ -119,13 +126,57 @@
 #'   together with a subsampled LOO (\code{"loo_subsample"} criterion) and
 #'   not in \code{\link[loo:loo_model_weights]{loo::loo_model_weights}}.
 #'
-#'   Not supported: multivariate models, families other than
-#'   \code{gaussian}, \code{bernoulli}, \code{binomial}, \code{poisson},
-#'   \code{categorical} and \code{cumulative}, addition terms other than
-#'   \code{trials} and \code{weights}, the latent projection, clustered
-#'   projected draws, and \code{te}, \code{ti}, Gaussian-process, \code{mo},
-#'   \code{me}, \code{mi} and \code{cs} terms. The submodel uses the default
-#'   priors and formula settings of \pkg{brms}.
+#'   Supported families: \code{gaussian}, \code{bernoulli}, \code{binomial},
+#'   \code{poisson}, \code{categorical} and \code{cumulative} with the
+#'   traditional or augmented-data projection; \code{gaussian},
+#'   \code{bernoulli}, \code{binomial}, \code{poisson}, \code{cumulative},
+#'   \code{negbinomial}, \code{weibull} and \code{lognormal} with the latent
+#'   projection. Not supported: multivariate models, other families, addition
+#'   terms other than \code{trials} and \code{weights}, \code{cumulative}
+#'   thresholds other than \code{"flexible"}, clustered projected
+#'   draws, and \code{te}, \code{ti}, Gaussian-process, \code{mo}, \code{me},
+#'   \code{mi} and \code{cs} terms. The submodel uses the default priors and
+#'   formula settings of \pkg{brms}.
+#'
+#'   The latent projection projects the linear predictor of the reference
+#'   model onto a Gaussian submodel on the latent scale. It does not minimize
+#'   the Kullback-Leibler divergence of the predictive distributions on the
+#'   response scale. The \pkg{brms} submodel has the family of the reference
+#'   model and the projected regression coefficients and group-level
+#'   parameters. The other parameters come from the projected dispersion
+#'   \code{dis} or from the reference draws, as in the response-scale
+#'   functions of the latent projection:
+#'   \itemize{
+#'   \item \code{cumulative}: each threshold is the threshold of the
+#'   reference draw minus the projected intercept.
+#'   \item \code{negbinomial} and \code{weibull}: \code{shape} is the
+#'   \code{shape} of the reference draw.
+#'   \item \code{gaussian} and \code{lognormal} (identity link only):
+#'   \code{sigma} is the projected \code{dis}. For this, give the
+#'   \code{sigma} draws of the reference model as argument \code{dis} of
+#'   \code{\link[projpred:get_refmodel]{projpred::get_refmodel}}. The
+#'   \code{vsel} method with \code{latent = TRUE} after a search with the
+#'   traditional projection does this.
+#'   }
+#'   For a latent \code{vsel} object, the validated elpd is the elpd on the
+#'   response scale. If \pkg{projpred} has no response-scale log likelihood
+#'   for the family (see the argument \code{latent_ll_oscale} of
+#'   \code{\link[projpred:extend_family]{projpred::extend_family}}), the
+#'   stored LOO is the LOO without validated search. \code{latent = FALSE}
+#'   is possible only for the families with a traditional or augmented-data
+#'   projection.
+#'
+#'   If \code{latent} of the \code{vsel} method differs from the projection
+#'   approach of the search, the method calls
+#'   \code{\link[projpred:get_refmodel]{projpred::get_refmodel}} with
+#'   \code{latent} and the default values of the other arguments. Then it
+#'   projects onto the first \code{nterms} terms of the predictor ranking
+#'   (or onto \code{predictor_terms}). The stored LOO is then the LOO without
+#'   validated search, because the validated elpd of \code{x} is the elpd of
+#'   the other projection approach. For other arguments of
+#'   \code{get_refmodel}, call \code{get_refmodel} and
+#'   \code{\link[projpred:project]{projpred::project}} and use the
+#'   \code{projection} method.
 #'
 #'   Smooth terms (\code{s} and \code{t2}) need a \pkg{projpred} version
 #'   that gives the projected draws of smooth terms in the basis of
@@ -168,7 +219,8 @@ as_brmsfit.projection <- function(x, loo = TRUE, ...) {
 
 #' @rdname as_brmsfit
 #' @export
-as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = 400, loo = TRUE, ...) {
+as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = 400, loo = TRUE,
+                            latent = NULL, ...) {
   require_package("projpred", version = "3.0.0")
   loo <- as_one_logical(loo)
   dots <- list(...)
@@ -179,11 +231,94 @@ as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = 400, loo = TRUE, ...) {
     stop2("'refit_prj = FALSE' is not supported (it reuses the clustered ",
           "draws of the search).")
   }
-  prj <- projpred::project(x, nterms = nterms, ndraws = ndraws, ...)
-  if (!inherits(prj, "projection")) {
-    stop2("Use a single value of 'nterms'.")
+  latent_search <- isTRUE(x$refmodel$family$for_latent)
+  latent <- if (is.null(latent)) latent_search else as_one_logical(latent)
+  if (latent == latent_search) {
+    prj <- projpred::project(x, nterms = nterms, ndraws = ndraws, ...)
+    if (!inherits(prj, "projection")) {
+      stop2("Use a single value of 'nterms'.")
+    }
+    return(projection_to_brmsfit(prj, loo = loo, vsel = x))
   }
-  projection_to_brmsfit(prj, loo = loo, vsel = x)
+  prj <- project_other_approach(x, latent, nterms = nterms, ndraws = ndraws,
+                                ...)
+  out <- projection_to_brmsfit(prj, loo = loo)
+  if (loo) {
+    fam <- family(x$refmodel$fit)$family
+    message_nonvalidated(paste0(
+      "the search used the ", projection_approach(!latent, fam),
+      " projection, but the submodel uses the ",
+      projection_approach(latent, fam), " projection"
+    ))
+  }
+  out
+}
+
+# name of the projection approach of projpred
+projection_approach <- function(latent, family) {
+  if (latent) {
+    "latent"
+  } else if (family %in% c("categorical", "cumulative")) {
+    "augmented-data"
+  } else {
+    "traditional"
+  }
+}
+
+# projection of the brms reference model of 'vsel' with the other approach
+# (latent or not) than the search of 'vsel'
+# @param latent use the latent projection?
+# @param nterms number of terms (the first terms of the predictor ranking)
+#   or NULL for projpred::suggest_size()
+# @param ... arguments of projpred::project(), possibly 'predictor_terms'
+project_other_approach <- function(vsel, latent, nterms, ndraws, ...) {
+  fit <- vsel$refmodel$fit
+  if (!is.brmsfit(fit)) {
+    stop2("The reference model fit must be a 'brmsfit'.")
+  }
+  fam <- family(fit)
+  fams_ok <- if (latent) projection_families_latent() else
+    projection_families()
+  if (!fam$family %in% fams_ok) {
+    if (!latent && fam$family %in% projection_families_latent()) {
+      stop2("For family '", fam$family, "', as_brmsfit() supports only ",
+            "the latent projection; use 'latent = TRUE'.")
+    }
+    stop2("Family '", fam$family, "' is not supported",
+          if (latent) " with the latent projection", ".")
+  }
+  if (latent && fam$family %in% c("gaussian", "lognormal") &&
+      fam$link != "identity") {
+    stop2("The latent projection of family '", fam$family, "' is ",
+          "supported only with the identity link.")
+  }
+  dots <- list(...)
+  terms <- dots[["predictor_terms"]]
+  dots[["predictor_terms"]] <- NULL
+  if (is.null(terms)) {
+    if (is.null(nterms)) {
+      nterms <- projpred::suggest_size(vsel)
+      if (length(nterms) != 1L || is.na(nterms)) {
+        stop2("projpred::suggest_size() gave no submodel size; ",
+              "give 'nterms'.")
+      }
+    }
+    rk <- vsel$predictor_ranking
+    if (length(nterms) != 1L || is.na(nterms) || nterms < 0 ||
+        nterms > length(rk)) {
+      stop2("Use a single value of 'nterms' between 0 and ", length(rk),
+            " (the length of the predictor ranking).")
+    }
+    terms <- rk[seq_len(nterms)]
+  }
+  refm_args <- list(fit, latent = latent)
+  if (latent && fam$family %in% c("gaussian", "lognormal")) {
+    # the latent submodel needs the projected dispersion as 'sigma'
+    refm_args$dis <- as.vector(as.matrix(fit, variable = "sigma"))
+  }
+  refm <- do_call(projpred::get_refmodel, refm_args)
+  args <- c(list(refm, predictor_terms = terms, ndraws = ndraws), dots)
+  do_call(projpred::project, args)
 }
 
 # convert a projection into a brmsfit_projection
@@ -201,11 +336,22 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
     stop2("Multivariate models are not supported.")
   }
   fam <- family(fit)
-  if (!fam$family %in% projection_families()) {
-    stop2("Family '", fam$family, "' is not supported.")
+  latent <- isTRUE(refm$family$for_latent)
+  fams_ok <- if (latent) projection_families_latent() else
+    projection_families()
+  if (!fam$family %in% fams_ok) {
+    stop2("Family '", fam$family, "' is not supported",
+          if (latent) " with the latent projection", ".")
   }
-  if (isTRUE(refm$family$for_latent)) {
-    stop2("The latent projection is not supported.")
+  if (latent && fam$family %in% c("gaussian", "lognormal") &&
+      fam$link != "identity") {
+    stop2("The latent projection of family '", fam$family, "' is ",
+          "supported only with the identity link.")
+  }
+  if (fam$family == "cumulative" &&
+      !identical(fam$threshold, "flexible")) {
+    stop2("Only flexible thresholds are supported (argument 'threshold' ",
+          "of cumulative()).")
   }
   # Clustering can give constant weights (one cluster, clusters of equal
   # size), so check also that each projected draw comes from one reference
@@ -234,8 +380,12 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
     empty = TRUE, silent = 2, refresh = 0
   )
   fit_sub <- projection_copy_sm_basis(fit_sub, fit)
-  draws <- as.matrix(prj, nm_scheme = "brms")
+  ch <- projection_chains(prj, fit)
+  draws <- as.matrix(prj, nm_scheme = "brms")[ch$keep, , drop = FALSE]
   colnames(draws) <- rename_projection_b(colnames(draws))
+  if (latent) {
+    draws <- projection_latent_draws(draws, fit, fam, ch$ref_ids)
+  }
   # Correlations of singular fits can exceed [-1, 1] by rounding errors.
   is_cor <- grepl("^cor_", colnames(draws))
   draws[, is_cor] <- pmin(pmax(draws[, is_cor], -1), 1)
@@ -248,9 +398,8 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
           "submodel. Missing: ", collapse_comma(missing_nms),
           ". Not used: ", collapse_comma(unused_nms), ".")
   }
-  ch <- projection_chains(prj, fit)
   fit_sub$fit <- stanfit_from_draws(
-    draws[ch$keep, expected, drop = FALSE], chain = ch$chain
+    draws[, expected, drop = FALSE], chain = ch$chain
   )
   fit_sub$algorithm <- "fixed_param"
   fit_sub$projpred <- list(
@@ -370,7 +519,18 @@ projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
   k <- val$k
   idx <- val$idx
   n <- nobs(fit_sub)
-  elpd_all <- vsel$summaries$sub[[k + 1]]$lppd
+  # for the latent projection, the elpd on the response scale
+  latent <- isTRUE(vsel$refmodel$family$for_latent)
+  sub_lppd <- function(summ) {
+    if (latent) summ$oscale$lppd else summ$lppd
+  }
+  elpd_all <- sub_lppd(vsel$summaries$sub[[k + 1]])
+  if (latent && !is.null(elpd_all) && all(is.na(elpd_all))) {
+    return(message_nonvalidated(paste0(
+      "projpred has no response-scale log likelihood of the latent ",
+      "projection for family '", family(fit_sub)$family, "'"
+    )))
+  }
   if (length(elpd_all) != n || anyNA(elpd_all[idx])) {
     return(message_nonvalidated(paste0(
       "the projpred results do not have the validated elpd values of the ",
@@ -385,7 +545,7 @@ projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
                                       ndraws_prj = nrow(ll)))
   }
   if (val$criterion == "loo_subsample") {
-    approx <- vsel$summaries_fast$sub[[k + 1]]$lppd
+    approx <- sub_lppd(vsel$summaries_fast$sub[[k + 1]])
     if (length(approx) != n || anyNA(approx)) {
       return(message_nonvalidated(
         "no fast LOO results for all observations of the subsampled LOO"
@@ -524,10 +684,61 @@ is.brmsfit_projection <- function(x) {
   inherits(x, "brmsfit_projection")
 }
 
-# families supported by as_brmsfit.projection()
+# families supported by as_brmsfit.projection() with the traditional or the
+# augmented-data projection
 projection_families <- function() {
   c("gaussian", "bernoulli", "binomial", "poisson", "categorical",
     "cumulative")
+}
+
+# families supported by as_brmsfit.projection() with the latent projection
+projection_families_latent <- function() {
+  c("gaussian", "bernoulli", "binomial", "poisson", "cumulative",
+    "negbinomial", "weibull", "lognormal")
+}
+
+# draws of the brms submodel from the draws of a latent projection
+# The latent Gaussian submodel has the linear predictor of brms. The other
+# parameters come from the projected 'dis' or from the reference draws, as in
+# the response-scale functions of the latent projection.
+# @param draws projected draws (one row per kept projected draw)
+# @param fit the reference model fit
+# @param family the family of 'fit'
+# @param ref_ids the reference draw of each row of 'draws'
+projection_latent_draws <- function(draws, fit, family, ref_ids) {
+  fam <- family$family
+  nms <- colnames(draws)
+  sigma <- if ("sigma" %in% nms) draws[, "sigma"]
+  # 'sigma' is the projected 'dis' (for the logit link, projpred uses 1.6)
+  draws <- draws[, nms != "sigma", drop = FALSE]
+  if (fam %in% c("gaussian", "lognormal")) {
+    # with the identity link, 'sigma' is the SD of the latent Gaussian
+    if (is.null(sigma) || anyNA(sigma)) {
+      stop2("The latent projection of family '", fam, "' needs the ",
+            "projected dispersion. Give the 'sigma' draws of the reference ",
+            "model as argument 'dis' of projpred::get_refmodel().")
+    }
+    draws <- cbind(draws, sigma = sigma)
+  } else if (fam %in% c("negbinomial", "weibull")) {
+    if (!"shape" %in% variables(fit)) {
+      stop2("The reference model has no 'shape' draws (for example, a ",
+            "fixed 'shape'); this is not supported.")
+    }
+    shape <- as.matrix(fit, variable = "shape")[ref_ids, 1]
+    draws <- cbind(draws, shape = unname(shape))
+  } else if (fam == "cumulative") {
+    # P(y <= k) = F(thres_k - eta) with eta = b_Intercept + X b of the
+    # latent submodel
+    if (!"b_Intercept" %in% nms) {
+      stop2("The latent projection has no intercept.")
+    }
+    thres <- as.matrix(fit, variable = "^b_Intercept\\[", regex = TRUE)
+    thres <- thres[ref_ids, , drop = FALSE] - draws[, "b_Intercept"]
+    draws <- cbind(
+      draws[, colnames(draws) != "b_Intercept", drop = FALSE], thres
+    )
+  }
+  draws
 }
 
 # formula of the submodel of a projection
@@ -664,10 +875,12 @@ projection_par_names <- function(fit) {
       ))
     }
   }
-  if (family(fit)$family == "gaussian") {
-    out <- c(out, "sigma")
-  }
-  out
+  aux <- switch(family(fit)$family,
+    gaussian = , lognormal = "sigma",
+    negbinomial = , weibull = "shape",
+    NULL
+  )
+  c(out, aux)
 }
 
 # rename population-level columns from model.matrix() names to brms names

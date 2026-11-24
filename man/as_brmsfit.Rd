@@ -11,7 +11,7 @@ as_brmsfit(x, ...)
 
 \method{as_brmsfit}{projection}(x, loo = TRUE, ...)
 
-\method{as_brmsfit}{vsel}(x, nterms = NULL, ndraws = 400, loo = TRUE, ...)
+\method{as_brmsfit}{vsel}(x, nterms = NULL, ndraws = 400, loo = TRUE, latent = NULL, ...)
 
 is.brmsfit_projection(x)
 }
@@ -28,7 +28,8 @@ is.brmsfit_projection(x)
 \code{\link[projpred:project]{projpred::project}}. If they include
 \code{predictor_terms}, these terms replace \code{nterms}, and the
 stored LOO is the LOO without validated search unless the terms are the
-first terms of the predictor ranking. \code{nclusters} and
+first terms of the predictor ranking (and \code{latent} is the approach
+of the search). \code{nclusters} and
 \code{refit_prj = FALSE} are not supported. Otherwise unused.}
 
 \item{loo}{Logical. If \code{TRUE} (the default), store a LOO object of
@@ -41,6 +42,13 @@ gives it.}
 
 \item{ndraws}{Number of projected draws (default 400). The draws are a
 thinned subset of the reference model draws.}
+
+\item{latent}{For the \code{vsel} method, \code{NULL} or a logical value.
+If \code{NULL} (the default), the projection onto the submodel uses the
+projection approach of the search in \code{x}. If \code{TRUE}, it uses
+the latent projection; if \code{FALSE}, the traditional (or, for
+\code{categorical} and \code{cumulative}, the augmented-data)
+projection. See section Details.}
 }
 \value{
 An object of class \code{c("brmsfit_projection", "brmsfit")}.
@@ -142,13 +150,57 @@ loo_compare(fit, fit_prj, criterion = "kfold")
   together with a subsampled LOO (\code{"loo_subsample"} criterion) and
   not in \code{\link[loo:loo_model_weights]{loo::loo_model_weights}}.
 
-  Not supported: multivariate models, families other than
-  \code{gaussian}, \code{bernoulli}, \code{binomial}, \code{poisson},
-  \code{categorical} and \code{cumulative}, addition terms other than
-  \code{trials} and \code{weights}, the latent projection, clustered
-  projected draws, and \code{te}, \code{ti}, Gaussian-process, \code{mo},
-  \code{me}, \code{mi} and \code{cs} terms. The submodel uses the default
-  priors and formula settings of \pkg{brms}.
+  Supported families: \code{gaussian}, \code{bernoulli}, \code{binomial},
+  \code{poisson}, \code{categorical} and \code{cumulative} with the
+  traditional or augmented-data projection; \code{gaussian},
+  \code{bernoulli}, \code{binomial}, \code{poisson}, \code{cumulative},
+  \code{negbinomial}, \code{weibull} and \code{lognormal} with the latent
+  projection. Not supported: multivariate models, other families, addition
+  terms other than \code{trials} and \code{weights}, \code{cumulative}
+  thresholds other than \code{"flexible"}, clustered projected
+  draws, and \code{te}, \code{ti}, Gaussian-process, \code{mo}, \code{me},
+  \code{mi} and \code{cs} terms. The submodel uses the default priors and
+  formula settings of \pkg{brms}.
+
+  The latent projection projects the linear predictor of the reference
+  model onto a Gaussian submodel on the latent scale. It does not minimize
+  the Kullback-Leibler divergence of the predictive distributions on the
+  response scale. The \pkg{brms} submodel has the family of the reference
+  model and the projected regression coefficients and group-level
+  parameters. The other parameters come from the projected dispersion
+  \code{dis} or from the reference draws, as in the response-scale
+  functions of the latent projection:
+  \itemize{
+  \item \code{cumulative}: each threshold is the threshold of the
+  reference draw minus the projected intercept.
+  \item \code{negbinomial} and \code{weibull}: \code{shape} is the
+  \code{shape} of the reference draw.
+  \item \code{gaussian} and \code{lognormal} (identity link only):
+  \code{sigma} is the projected \code{dis}. For this, give the
+  \code{sigma} draws of the reference model as argument \code{dis} of
+  \code{\link[projpred:get_refmodel]{projpred::get_refmodel}}. The
+  \code{vsel} method with \code{latent = TRUE} after a search with the
+  traditional projection does this.
+  }
+  For a latent \code{vsel} object, the validated elpd is the elpd on the
+  response scale. If \pkg{projpred} has no response-scale log likelihood
+  for the family (see the argument \code{latent_ll_oscale} of
+  \code{\link[projpred:extend_family]{projpred::extend_family}}), the
+  stored LOO is the LOO without validated search. \code{latent = FALSE}
+  is possible only for the families with a traditional or augmented-data
+  projection.
+
+  If \code{latent} of the \code{vsel} method differs from the projection
+  approach of the search, the method calls
+  \code{\link[projpred:get_refmodel]{projpred::get_refmodel}} with
+  \code{latent} and the default values of the other arguments. Then it
+  projects onto the first \code{nterms} terms of the predictor ranking
+  (or onto \code{predictor_terms}). The stored LOO is then the LOO without
+  validated search, because the validated elpd of \code{x} is the elpd of
+  the other projection approach. For other arguments of
+  \code{get_refmodel}, call \code{get_refmodel} and
+  \code{\link[projpred:project]{projpred::project}} and use the
+  \code{projection} method.
 
   Smooth terms (\code{s} and \code{t2}) need a \pkg{projpred} version
   that gives the projected draws of smooth terms in the basis of

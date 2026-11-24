@@ -44,6 +44,34 @@ ref_fit_glm <- function(formula, data, family, ndraws = 400, nchains = 2,
   fit
 }
 
+# Reference model fit without Stan for families that glm() does not fit. The
+# draws of 'cf' are normal with SD 0.1 around the given values, the draws of
+# 'aux' log-normal. The tests compare the conversion with projpred, so the
+# draws need not fit the data.
+ref_fit_draws <- function(formula, data, family, cf, aux = NULL,
+                          ndraws = 400, nchains = 2, seed = 1) {
+  set.seed(seed)
+  fit <- SW(brm(formula, data = data, family = family, empty = TRUE))
+  draws <- vapply(cf, function(m) rnorm(ndraws, m, 0.1), numeric(ndraws))
+  for (a in names(aux)) {
+    draws <- cbind(draws, exp(rnorm(ndraws, log(aux[[a]]), 0.1)))
+    colnames(draws)[ncol(draws)] <- a
+  }
+  par_nms <- brms:::projection_par_names(fit)
+  stopifnot(setequal(par_nms, colnames(draws)))
+  if (family(fit)$family == "cumulative") {
+    # brms fits of ordinal models have the constant 'disc' draws
+    draws <- cbind(draws, disc = 1)
+    par_nms <- c(par_nms, "disc")
+  }
+  fit$fit <- brms:::stanfit_from_draws(
+    draws[, par_nms, drop = FALSE],
+    chain = rep(seq_len(nchains), each = ndraws / nchains),
+    model_name = "reference"
+  )
+  fit
+}
+
 # elpd of submodel size 'k' from summary.vsel()
 summary_elpd <- function(vs, k, col = "elpd") {
   ps <- summary(vs, stats = "elpd", deltas = FALSE)$perf_sub
@@ -69,8 +97,9 @@ get_messages <- function(expr) {
 PSIS_LOO_CLASS <- c("psis_loo", "importance_sampling_loo", "loo")
 
 # The tests compare with these elements of projpred objects (projpred
-# 3.0.0): 'summaries$sub[[k + 1]]$lppd' and 'loo_inds' of a vsel, 'cl_ref'
-# of a projection.
+# 3.0.0): 'summaries$sub[[k + 1]]$lppd', its response-scale version
+# 'summaries$sub[[k + 1]]$oscale$lppd' (latent projection), the same of
+# 'summaries_fast', and 'loo_inds' of a vsel, 'cl_ref' of a projection.
 
 set.seed(201)
 n <- 40
@@ -84,6 +113,9 @@ dat$y <- 1 + 0.8 * dat$x1 - 0.5 * dat$x2 + 0.6 * (dat$f == "b") + rnorm(n)
 dat$cnt <- rpois(n, dat$expo * exp(0.2 + 0.5 * dat$x1))
 dat$yb <- rbinom(n, 1, plogis(0.2 + 0.9 * dat$x1))
 dat$ybin <- rbinom(n, dat$tr, plogis(0.5 * dat$x1))
+dat$yo <- factor(cut(dat$x1 + rnorm(n), c(-Inf, -0.5, 0.5, Inf),
+                     labels = FALSE), ordered = TRUE)
+dat$ypos <- exp(0.3 + 0.5 * dat$x1 + rnorm(n, 0, 0.4))
 nd <- dat[1:7, ]
 nd$x1 <- nd$x1 + 1
 nd$expo <- nd$expo * 2
@@ -250,11 +282,6 @@ test_that("as_brmsfit() gives all chains the same number of draws", {
 
 test_that("as_brmsfit() refuses unsupported projections", {
   fit_bern <- ref_fit_glm(yb ~ x1 + x2, dat, bernoulli())
-  ref_lat <- SW(projpred::get_refmodel(fit_bern, latent = TRUE))
-  prj_lat <- SW(projpred::project(ref_lat, predictor_terms = "x1",
-                                  ndraws = 100, seed = 8))
-  expect_error(as_brmsfit(prj_lat), "latent projection is not supported")
-
   prj_cl <- SW(projpred::project(fit_bern, predictor_terms = "x1",
                                  nclusters = 5, seed = 9))
   expect_error(as_brmsfit(prj_cl), "come from clustering")
@@ -493,4 +520,278 @@ test_that("brmsfit_projection objects refuse invalid methods", {
   expect_identical(add_criterion(fit_prj, "loo"), fit_prj)
   fit_r2 <- add_criterion(fit_prj, "bayes_R2")
   expect_equal(dim(fit_r2$criteria$bayes_R2), c(ndraws(fit_prj), 1))
+})
+
+# latent projection with 100 projected draws
+project_latent <- function(fit, terms, seed, ...) {
+  SW(suppressMessages(projpred::project(
+    fit, latent = TRUE, predictor_terms = terms, ndraws = 100, seed = seed,
+    ...
+  )))
+}
+
+fit_pois <- ref_fit_glm(cnt ~ x1 + x2 + offset(log(expo)), dat, poisson())
+
+test_that("as_brmsfit() converts latent projections with projpred's response scale", {
+  # projpred has the response-scale functions of these families, so the
+  # predictions and the log likelihood of the result are those of projpred
+  prj <- project_latent(fit_pois, "x1", seed = 13)
+  fit_prj <- SW(as_brmsfit(prj))
+  expect_setequal(variables(fit_prj), c("b_Intercept", "b_x1"))
+  expect_match(deparse1(formula(fit_prj)$formula), "offset(log(expo))",
+               fixed = TRUE)
+  keep <- fit_prj$projpred$draw_ids_prj
+  pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
+  expect_equal(unname(posterior_epred(fit_prj)), sub_rows(pl$pred, keep))
+  expect_equal(unname(log_lik(fit_prj)), sub_rows(pl$lpd, keep))
+  pl_nd <- projpred::proj_linpred(prj, newdata = nd, transform = TRUE)
+  expect_equal(unname(posterior_epred(fit_prj, newdata = nd)),
+               sub_rows(pl_nd$pred, keep))
+  expect_s3_class(fit_prj$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+
+  # Bernoulli: projpred sets 'dis' to 1.6 for the logit link; it is not a
+  # parameter of the brms submodel
+  fit_bern <- ref_fit_glm(yb ~ x1 + x2, dat, bernoulli())
+  prj <- project_latent(fit_bern, "x1", seed = 14)
+  expect_true("sigma" %in% colnames(as.matrix(prj)))
+  fit_prj <- SW(as_brmsfit(prj))
+  expect_setequal(variables(fit_prj), c("b_Intercept", "b_x1"))
+  keep <- fit_prj$projpred$draw_ids_prj
+  pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
+  expect_equal(unname(posterior_epred(fit_prj)), sub_rows(pl$pred, keep))
+  expect_equal(unname(log_lik(fit_prj)), sub_rows(pl$lpd, keep))
+
+  # cumulative: the thresholds are those of the reference draw minus the
+  # projected intercept
+  fit_cum <- ref_fit_draws(
+    yo ~ x1 + x2, dat, cumulative(),
+    cf = c(b_x1 = 1, b_x2 = 0, `b_Intercept[1]` = -0.5,
+           `b_Intercept[2]` = 0.5)
+  )
+  prj <- project_latent(fit_cum, "x1", seed = 15)
+  fit_prj <- SW(as_brmsfit(prj))
+  thres_nms <- c("b_Intercept[1]", "b_Intercept[2]")
+  expect_setequal(variables(fit_prj), c("b_x1", thres_nms))
+  keep <- fit_prj$projpred$draw_ids_prj
+  ids_ref <- fit_prj$projpred$draw_ids_ref
+  thres_ref <- as.matrix(fit_cum, variable = thres_nms)[ids_ref, ]
+  icpt <- as.matrix(prj)[keep, "b_Intercept"]
+  expect_equal(as.vector(as.matrix(fit_prj, variable = thres_nms)),
+               as.vector(thres_ref - icpt))
+  ep <- projpred::proj_epred(prj)
+  expect_equal(unname(posterior_epred(fit_prj)),
+               unname(unclass(ep)[keep, , , drop = FALSE]))
+  pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
+  expect_equal(unname(log_lik(fit_prj)), sub_rows(pl$lpd, keep))
+})
+
+test_that("as_brmsfit() converts latent projections of other families", {
+  # negbinomial and weibull: 'shape' of the reference draw
+  fit_nb <- ref_fit_draws(cnt ~ x1 + x2, dat, negbinomial(),
+                          cf = c(b_Intercept = 0.5, b_x1 = 0.5, b_x2 = 0),
+                          aux = list(shape = 3))
+  fit_wb <- ref_fit_draws(ypos ~ x1 + x2, dat, weibull(),
+                          cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0),
+                          aux = list(shape = 2))
+  for (fit in list(fit_nb, fit_wb)) {
+    prj <- project_latent(fit, "x1", seed = 16)
+    fit_prj <- SW(as_brmsfit(prj))
+    expect_setequal(variables(fit_prj), c("b_Intercept", "b_x1", "shape"))
+    keep <- fit_prj$projpred$draw_ids_prj
+    ids_ref <- fit_prj$projpred$draw_ids_ref
+    expect_equal(as.vector(as.matrix(fit_prj, variable = "shape")),
+                 as.vector(as.matrix(fit, variable = "shape"))[ids_ref])
+    pl <- suppressMessages(projpred::proj_linpred(prj, transform = FALSE))
+    expect_equal(unname(posterior_linpred(fit_prj)), sub_rows(pl$pred, keep))
+  }
+  # log likelihood from the projected coefficients and the reference
+  # 'shape' draws, computed with the cl_ref of projpred
+  prj <- project_latent(fit_nb, "x1", seed = 16)
+  fit_prj <- SW(as_brmsfit(prj))
+  keep <- fit_prj$projpred$draw_ids_prj
+  ids_ref <- vapply(keep, function(j) which(prj$cl_ref == j), 1L)
+  shape_ref <- as.vector(as.matrix(fit_nb, variable = "shape"))[ids_ref]
+  b <- as.matrix(prj)[keep, c("b_Intercept", "b_x1")]
+  mu <- exp(b[, 1] + outer(b[, 2], dat$x1))
+  ll <- dnbinom(matrix(dat$cnt, nrow(mu), n, byrow = TRUE), size = shape_ref,
+                mu = mu, log = TRUE)
+  expect_equal(unname(log_lik(fit_prj)), ll)
+
+  # lognormal and gaussian: 'sigma' is the projected 'dis'
+  fit_ln <- ref_fit_draws(ypos ~ x1 + x2, dat, lognormal(),
+                          cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0),
+                          aux = list(sigma = 0.4))
+  for (fit in list(fit_ln, fit_gauss)) {
+    prj <- project_latent(fit, "x1", seed = 17)
+    expect_error(SW(as_brmsfit(prj)), "needs the projected dispersion")
+    sigma_ref <- as.vector(as.matrix(fit, variable = "sigma"))
+    prj <- project_latent(fit, "x1", seed = 17, dis = sigma_ref)
+    fit_prj <- SW(as_brmsfit(prj))
+    keep <- fit_prj$projpred$draw_ids_prj
+    expect_equal(as.vector(as.matrix(fit_prj, variable = "sigma")),
+                 unname(prj$dis[keep]))
+    pl <- projpred::proj_linpred(prj, transform = FALSE)
+    expect_equal(unname(posterior_linpred(fit_prj)), sub_rows(pl$pred, keep))
+  }
+})
+
+vs_lat <- SW(suppressMessages(projpred::cv_varsel(
+  fit_pois, latent = TRUE, validate_search = TRUE, nterms_max = 2, seed = 5,
+  verbose = FALSE
+)))
+
+test_that("as_brmsfit() of a latent vsel stores the response-scale LOO", {
+  fit_prj <- SW(as_brmsfit(vs_lat, nterms = 1, ndraws = 100))
+  lo <- loo(fit_prj)
+  expect_s3_class(lo, c("projpred_loo", "loo"), exact = TRUE)
+  expect_equal(unname(lo$pointwise[, "elpd_loo"]),
+               vs_lat$summaries$sub[[2]]$oscale$lppd)
+  expect_equal(lo$estimates["elpd_loo", "Estimate"], summary_elpd(vs_lat, 1))
+
+  # subsampled LOO: the elpd and its approximation on the response scale
+  vs_ss <- SW(suppressMessages(projpred::cv_varsel(
+    fit_pois, latent = TRUE, validate_search = TRUE, nterms_max = 1,
+    nloo = 15, seed = 5, verbose = FALSE
+  )))
+  fit_ss <- SW(suppressMessages(as_brmsfit(vs_ss, nterms = 1,
+                                           ndraws = 100)))
+  ss <- fit_ss$criteria$loo_subsample
+  expect_s3_class(ss, "psis_loo_ss")
+  idx <- sort(vs_ss$loo_inds)
+  expect_equal(unname(ss$pointwise[, "elpd_loo"]),
+               vs_ss$summaries$sub[[2]]$oscale$lppd[idx])
+  expect_equal(unname(ss$pointwise[, "elpd_loo_approx"]),
+               vs_ss$summaries_fast$sub[[2]]$oscale$lppd[idx])
+
+  # K-fold CV
+  K <- 4
+  folds <- rep(seq_len(K), length.out = n)
+  cvfits <- lapply(seq_len(K), function(k) {
+    ref_fit_glm(cnt ~ x1 + x2 + offset(log(expo)), dat[folds != k, ],
+                poisson(), seed = k + 10)
+  })
+  attr(cvfits, "folds") <- folds
+  vs_kf <- SW(suppressMessages(projpred::cv_varsel(
+    fit_pois, latent = TRUE, cv_method = "kfold", cvfits = cvfits,
+    nterms_max = 1, seed = 5, verbose = FALSE
+  )))
+  fit_kf <- SW(suppressMessages(as_brmsfit(vs_kf, nterms = 1,
+                                           ndraws = 100)))
+  expect_equal(unname(fit_kf$criteria$kfold$pointwise[, "elpd_kfold"]),
+               vs_kf$summaries$sub[[2]]$oscale$lppd)
+
+  # cumulative: response scale from the latent_ilink function of brms
+  fit_cum <- ref_fit_draws(
+    yo ~ x1 + x2, dat, cumulative(),
+    cf = c(b_x1 = 1, b_x2 = 0, `b_Intercept[1]` = -0.5,
+           `b_Intercept[2]` = 0.5)
+  )
+  vs_cum <- SW(suppressMessages(projpred::cv_varsel(
+    fit_cum, latent = TRUE, validate_search = TRUE, nterms_max = 1,
+    seed = 5, verbose = FALSE
+  )))
+  fit_vcum <- SW(as_brmsfit(vs_cum, nterms = 1, ndraws = 100))
+  expect_s3_class(loo(fit_vcum), "projpred_loo")
+  expect_equal(unname(loo(fit_vcum)$pointwise[, "elpd_loo"]),
+               vs_cum$summaries$sub[[2]]$oscale$lppd)
+
+  # no response-scale log likelihood: the LOO without validated search
+  fit_nb_k <- function(data, seed) {
+    ref_fit_draws(cnt ~ x1 + x2, data, negbinomial(),
+                  cf = c(b_Intercept = 0.5, b_x1 = 0.5, b_x2 = 0),
+                  aux = list(shape = 3), seed = seed)
+  }
+  fit_nb <- fit_nb_k(dat, seed = 1)
+  cvfits_nb <- lapply(seq_len(K), function(k) {
+    fit_nb_k(dat[folds != k, ], seed = k + 10)
+  })
+  attr(cvfits_nb, "folds") <- folds
+  vs_nb <- SW(suppressMessages(projpred::cv_varsel(
+    fit_nb, latent = TRUE, cv_method = "kfold", cvfits = cvfits_nb,
+    nterms_max = 1, seed = 5, verbose = FALSE
+  )))
+  expect_message(fit_vnb <- SW(as_brmsfit(vs_nb, nterms = 1, ndraws = 100)),
+                 "no response-scale log likelihood")
+  expect_s3_class(fit_vnb$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+})
+
+test_that("as_brmsfit() refuses cumulative models without flexible thresholds", {
+  # The guard checks the family of the reference model fit, so a gaussian
+  # projection with a cumulative fit is enough (it is not a real projection).
+  fit_eq <- SW(brm(yo ~ x1, data = dat,
+                   family = cumulative(threshold = "equidistant"),
+                   empty = TRUE))
+  prj <- projpred::project(fit_gauss, predictor_terms = "x1", ndraws = 100,
+                           seed = 21)
+  prj$refmodel$fit <- fit_eq
+  expect_error(as_brmsfit(prj), "Only flexible thresholds")
+})
+
+test_that("as_brmsfit() of a vsel can use the other projection approach", {
+  # latent search, traditional projection onto the submodel
+  msgs <- get_messages(fit_trad <- SW(as_brmsfit(
+    vs_lat, nterms = 1, ndraws = 100, latent = FALSE, seed = 18
+  )))
+  expect_true(any(grepl(
+    "the search used the latent projection, but the submodel uses the traditional",
+    msgs, fixed = TRUE
+  )))
+  expect_s3_class(fit_trad$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+  prj_trad <- projpred::project(fit_pois,
+                                predictor_terms = vs_lat$predictor_ranking[1],
+                                ndraws = 100, seed = 18)
+  expect_equal(as_draws_matrix(fit_trad),
+               as_draws_matrix(SW(as_brmsfit(prj_trad))))
+  fit_x2 <- SW(as_brmsfit(vs_lat, predictor_terms = "x2", ndraws = 100,
+                          latent = FALSE))
+  expect_equal(fit_x2$projpred$predictor_terms, "x2")
+
+  # traditional search, latent projection onto the submodel
+  vs_trad <- SW(projpred::varsel(fit_pois, nterms_max = 2, seed = 5,
+                                 verbose = FALSE))
+  msgs <- get_messages(fit_lat <- SW(as_brmsfit(
+    vs_trad, nterms = 1, ndraws = 100, latent = TRUE, seed = 19
+  )))
+  expect_true(any(grepl(
+    "the search used the traditional projection, but the submodel uses the latent",
+    msgs, fixed = TRUE
+  )))
+  prj_lat <- project_latent(fit_pois, vs_trad$predictor_ranking[1],
+                            seed = 19)
+  expect_equal(as_draws_matrix(fit_lat),
+               as_draws_matrix(SW(as_brmsfit(prj_lat))))
+
+  # the default size is the suggested size; size 0 is the intercept model
+  sgg <- projpred::suggest_size(vs_lat)
+  fit_sgg <- SW(suppressMessages(as_brmsfit(vs_lat, ndraws = 100,
+                                            latent = FALSE)))
+  expect_equal(fit_sgg$projpred$predictor_terms,
+               head(vs_lat$predictor_ranking, sgg))
+  fit_0 <- SW(suppressMessages(as_brmsfit(vs_lat, nterms = 0, ndraws = 100,
+                                          latent = FALSE)))
+  expect_equal(variables(fit_0), "b_Intercept")
+
+  # gaussian: the latent projection gets the 'sigma' draws as 'dis'
+  vs_g <- SW(projpred::varsel(fit_gauss, nterms_max = 2, seed = 5,
+                              verbose = FALSE))
+  fit_glat <- SW(suppressMessages(as_brmsfit(
+    vs_g, nterms = 1, ndraws = 100, latent = TRUE, seed = 20
+  )))
+  prj_glat <- project_latent(
+    fit_gauss, vs_g$predictor_ranking[1], seed = 20,
+    dis = as.vector(as.matrix(fit_gauss, variable = "sigma"))
+  )
+  expect_equal(as_draws_matrix(fit_glat),
+               as_draws_matrix(SW(as_brmsfit(prj_glat))))
+
+  expect_error(as_brmsfit(vs_lat, nterms = 3, latent = FALSE),
+               "between 0 and 2")
+  # projpred has no traditional projection for negbinomial()
+  vs_nb <- vs_lat
+  vs_nb$refmodel$fit <- ref_fit_draws(
+    cnt ~ x1 + x2, dat, negbinomial(),
+    cf = c(b_Intercept = 0.5, b_x1 = 0.5, b_x2 = 0), aux = list(shape = 3)
+  )
+  expect_error(as_brmsfit(vs_nb, nterms = 1, latent = FALSE),
+               "supports only the latent projection")
 })
