@@ -134,8 +134,17 @@
 #'   traditional or augmented-data projection; \code{gaussian},
 #'   \code{bernoulli}, \code{binomial}, \code{poisson}, \code{cumulative},
 #'   \code{negbinomial}, \code{weibull} and \code{lognormal} with the latent
-#'   projection. Not supported: multivariate models, other families, addition
-#'   terms other than \code{trials} and \code{weights}, \code{cumulative}
+#'   projection. Addition terms: \code{trials} and \code{weights}, and
+#'   \code{cens} with the latent projection (the traditional projection of
+#'   \pkg{projpred} ignores the censoring). With \code{cens}, \code{log_lik}
+#'   and the LOO without validated search use the censoring, as for other
+#'   \code{brmsfit} objects. The validated elpd of a \code{vsel} object is
+#'   stored only if the response-scale log likelihood of the latent
+#'   projection uses the censoring (it has the attribute \code{cens_var}, see
+#'   \code{\link[projpred:extend_family]{projpred::extend_family}}) and
+#'   there is no interval censoring.
+#'   Not supported: multivariate models, other families, other addition
+#'   terms, \code{cumulative}
 #'   thresholds other than \code{"flexible"}, clustered projected
 #'   draws, and \code{te}, \code{ti}, Gaussian-process, \code{mo}, \code{me},
 #'   \code{mi} and \code{cs} terms. The submodel uses the default priors and
@@ -196,6 +205,8 @@
 #'   knots.
 #'
 #' @return An object of class \code{c("brmsfit_projection", "brmsfit")}.
+#'   \code{summary} and \code{print} of it name the projection approach of
+#'   the submodel (latent, traditional or augmented-data).
 #'
 #' @examples
 #' \dontrun{
@@ -237,6 +248,9 @@ as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = 400, loo = TRUE,
   latent_search <- isTRUE(x$refmodel$family$for_latent)
   latent <- if (is.null(latent)) latent_search else as_one_logical(latent)
   if (latent == latent_search) {
+    if (is.brmsfit(x$refmodel$fit)) {
+      check_projection_cens(formula(x$refmodel$fit), latent)
+    }
     prj <- projpred::project(x, nterms = nterms, ndraws = ndraws, ...)
     if (!inherits(prj, "projection")) {
       stop2("Use a single value of 'nterms'.")
@@ -255,6 +269,35 @@ as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = 400, loo = TRUE,
     ))
   }
   out
+}
+
+# stop if the reference model has cens() and the projection is not latent
+check_projection_cens <- function(bform, latent) {
+  if (!latent && "cens" %in% names(brmsterms(bform)$adforms)) {
+    stop2("cens() is supported only with the latent projection (the ",
+          "traditional projection of projpred ignores the censoring).")
+  }
+  invisible(NULL)
+}
+
+# NULL if the validated elpd of 'vsel' can be used for a model with cens(),
+# otherwise the reason for the LOO without validated search: projpred's
+# response-scale log likelihood uses the censoring only if it has the
+# attribute 'cens_var', and the brms functions skip interval censoring
+cens_validated_reason <- function(vsel) {
+  fit <- vsel$refmodel$fit
+  if (!"cens" %in% names(brmsterms(formula(fit))$adforms)) {
+    return(NULL)
+  }
+  ll_fun <- vsel$refmodel$family$latent_ll_oscale
+  if (is.null(attr(ll_fun, "cens_var"))) {
+    return("the response-scale log likelihood of projpred ignores cens()")
+  }
+  if (any(standata(fit)$cens == 2)) {
+    return(paste0("the response-scale log likelihood of projpred does not ",
+                  "support interval censoring"))
+  }
+  NULL
 }
 
 # name of the projection approach of projpred
@@ -295,6 +338,7 @@ project_other_approach <- function(vsel, latent, nterms, ndraws, ...) {
     stop2("The latent projection of family '", fam$family, "' is ",
           "supported only with the identity link.")
   }
+  check_projection_cens(formula(fit), latent)
   dots <- list(...)
   terms <- dots[["predictor_terms"]]
   dots[["predictor_terms"]] <- NULL
@@ -366,9 +410,10 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
           "Use projpred::project() with 'ndraws' instead of 'nclusters'.")
   }
   ad_nms <- names(brmsterms(bform)$adforms)
-  ad_bad <- setdiff(ad_nms, c("trials", "weights"))
+  check_projection_cens(bform, latent)
+  ad_bad <- setdiff(ad_nms, c("trials", "weights", "cens"))
   if (length(ad_bad)) {
-    stop2("Addition terms other than trials() and weights() are not ",
+    stop2("Addition terms other than trials(), weights() and cens() are not ",
           "supported: ", collapse_comma(ad_bad), ".")
   }
   pred_terms <- prj$predictor_terms
@@ -408,6 +453,7 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   )
   fit_sub$algorithm <- "fixed_param"
   fit_sub$projpred <- list(
+    approach = projection_approach(latent, fam$family),
     predictor_terms = pred_terms,
     draw_ids_prj = ch$keep, draw_ids_ref = ch$ref_ids
   )
@@ -476,6 +522,10 @@ validated_info <- function(vsel, pred_terms) {
   }
   if (!isTRUE(vsel$validate_search)) {
     return(message_nonvalidated("no validated search results"))
+  }
+  reason <- cens_validated_reason(vsel)
+  if (!is.null(reason)) {
+    return(message_nonvalidated(reason))
   }
   if (!setequal(pred_terms, vsel$predictor_ranking[seq_len(k)])) {
     return(message_nonvalidated(
