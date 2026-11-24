@@ -116,6 +116,7 @@ dat$ybin <- rbinom(n, dat$tr, plogis(0.5 * dat$x1))
 dat$yo <- factor(cut(dat$x1 + rnorm(n), c(-Inf, -0.5, 0.5, Inf),
                      labels = FALSE), ordered = TRUE)
 dat$ypos <- exp(0.3 + 0.5 * dat$x1 + rnorm(n, 0, 0.4))
+dat$cc <- rep(c(0, 0, 1), length.out = n)
 nd <- dat[1:7, ]
 nd$x1 <- nd$x1 + 1
 nd$expo <- nd$expo * 2
@@ -171,6 +172,7 @@ test_that("as_brmsfit() of a projection gives the projected draws", {
   sm <- capture.output(print(summary(fit_prj)))
   expect_true(any(grepl("Draws were projected from the reference model",
                         sm, fixed = TRUE)))
+  expect_true(any(grepl("^\\(traditional projection\\)\\. For each", sm)))
 })
 
 test_that("as_brmsfit() of a projection keeps the offset of the reference", {
@@ -595,6 +597,9 @@ test_that("as_brmsfit() converts latent projections with projpred's response sca
   prj <- project_latent(fit_pois, "x1", seed = 13)
   fit_prj <- SW(as_brmsfit(prj))
   expect_setequal(variables(fit_prj), c("b_Intercept", "b_x1"))
+  expect_equal(fit_prj$projpred$approach, "latent")
+  sm <- capture.output(print(fit_prj))
+  expect_true(any(grepl("(latent projection)", sm, fixed = TRUE)))
   expect_match(deparse1(formula(fit_prj)$formula), "offset(log(expo))",
                fixed = TRUE)
   keep <- fit_prj$projpred$draw_ids_prj
@@ -640,6 +645,11 @@ test_that("as_brmsfit() converts latent projections with projpred's response sca
                unname(unclass(ep)[keep, , , drop = FALSE]))
   pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
   expect_equal(unname(log_lik(fit_prj)), sub_rows(pl$lpd, keep))
+  # the non-latent projection of a cumulative model is the augmented-data one
+  prj_aug <- SW(projpred::project(fit_cum, predictor_terms = "x1",
+                                  ndraws = 20, seed = 15))
+  fit_aug <- SW(as_brmsfit(prj_aug, loo = FALSE))
+  expect_equal(fit_aug$projpred$approach, "augmented-data")
 })
 
 test_that("as_brmsfit() converts latent projections of other families", {
@@ -810,6 +820,7 @@ test_that("as_brmsfit() of a vsel can use the other projection approach", {
     msgs, fixed = TRUE
   )))
   expect_s3_class(fit_trad$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+  expect_equal(fit_trad$projpred$approach, "traditional")
   prj_trad <- projpred::project(fit_pois,
                                 predictor_terms = vs_lat$predictor_ranking[1],
                                 ndraws = 100, seed = 18)
@@ -867,4 +878,99 @@ test_that("as_brmsfit() of a vsel can use the other projection approach", {
   )
   expect_error(as_brmsfit(vs_nb, nterms = 1, latent = FALSE),
                "supports only the latent projection")
+})
+
+test_that("as_brmsfit() supports cens() with the latent projection", {
+  # lognormal with right censoring (cc = 1); 'sigma' is the projected 'dis'
+  fit_lc <- ref_fit_draws(ypos | cens(cc) ~ x1 + x2, dat, lognormal(),
+                          cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0),
+                          aux = list(sigma = 0.4))
+  sigma_ref <- as.vector(as.matrix(fit_lc, variable = "sigma"))
+  prj <- project_latent(fit_lc, "x1", seed = 30, dis = sigma_ref)
+  fit_prj <- SW(as_brmsfit(prj))
+  expect_match(deparse1(formula(fit_prj)$formula), "cens(cc)", fixed = TRUE)
+  keep <- fit_prj$projpred$draw_ids_prj
+  # log likelihood with the censoring, from the projected draws
+  mu <- unname(posterior_linpred(fit_prj))
+  sigma <- unname(prj$dis[keep])
+  y <- matrix(dat$ypos, nrow(mu), n, byrow = TRUE)
+  cens <- matrix(dat$cc == 1, nrow(mu), n, byrow = TRUE)
+  ll <- ifelse(
+    cens,
+    plnorm(y, mu, sigma, lower.tail = FALSE, log.p = TRUE),
+    dlnorm(y, mu, sigma, log = TRUE)
+  )
+  expect_equal(unname(log_lik(fit_prj)), ll)
+  expect_lpd_oscale(fit_prj, prj)
+  expect_s3_class(fit_prj$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+
+  # weibull with right censoring
+  fit_wc <- ref_fit_draws(ypos | cens(cc) ~ x1 + x2, dat, weibull(),
+                          cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0),
+                          aux = list(shape = 2))
+  prj <- project_latent(fit_wc, "x1", seed = 31)
+  fit_prj <- SW(as_brmsfit(prj))
+  expect_true("shape" %in% variables(fit_prj))
+  # brms: scale = mu / gamma(1 + 1 / shape), mu = exp(linear predictor)
+  mu <- exp(unname(posterior_linpred(fit_prj)))
+  shape <- as.vector(as.matrix(fit_prj, variable = "shape"))
+  scale <- mu / gamma(1 + 1 / shape)
+  ll <- ifelse(
+    cens,
+    pweibull(y, shape, scale, lower.tail = FALSE, log.p = TRUE),
+    dweibull(y, shape, scale, log = TRUE)
+  )
+  expect_equal(unname(log_lik(fit_prj)), ll)
+  expect_lpd_oscale(fit_prj, prj)
+
+  # left (-1) and interval (2) censoring
+  dat_i <- dat
+  dat_i$cc2 <- rep(c(0, 1, -1, 2), length.out = n)
+  dat_i$yup <- dat_i$ypos * 1.5
+  fit_li <- ref_fit_draws(ypos | cens(cc2, yup) ~ x1 + x2, dat_i,
+                          lognormal(),
+                          cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0),
+                          aux = list(sigma = 0.4))
+  sigma_ref <- as.vector(as.matrix(fit_li, variable = "sigma"))
+  prj <- project_latent(fit_li, "x1", seed = 34, dis = sigma_ref)
+  fit_prj <- SW(as_brmsfit(prj))
+  keep <- fit_prj$projpred$draw_ids_prj
+  mu <- unname(posterior_linpred(fit_prj))
+  sigma <- unname(prj$dis[keep])
+  y <- matrix(dat_i$ypos, nrow(mu), n, byrow = TRUE)
+  yup <- matrix(dat_i$yup, nrow(mu), n, byrow = TRUE)
+  cc2 <- matrix(dat_i$cc2, nrow(mu), n, byrow = TRUE)
+  ll <- dlnorm(y, mu, sigma, log = TRUE)
+  ll[cc2 == 1] <- plnorm(y, mu, sigma, lower.tail = FALSE,
+                         log.p = TRUE)[cc2 == 1]
+  ll[cc2 == -1] <- plnorm(y, mu, sigma, log.p = TRUE)[cc2 == -1]
+  ll[cc2 == 2] <- log(plnorm(yup, mu, sigma) - plnorm(y, mu, sigma))[cc2 == 2]
+  expect_equal(unname(log_lik(fit_prj)), ll)
+  expect_s3_class(fit_prj$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+
+  # the validated elpd only if projpred's response-scale log likelihood
+  # uses the censoring (attribute 'cens_var') and no interval censoring
+  ll_cens <- structure(function(...) NULL, cens_var = ~cc)
+  vs_fake <- function(fit, ll_fun) {
+    list(refmodel = list(fit = fit, family = list(latent_ll_oscale = ll_fun)))
+  }
+  expect_null(brms:::cens_validated_reason(vs_fake(fit_lc, ll_cens)))
+  expect_match(brms:::cens_validated_reason(vs_fake(fit_lc, function(...) 1)),
+               "ignores cens")
+  expect_match(brms:::cens_validated_reason(vs_fake(fit_li, ll_cens)),
+               "interval censoring")
+  expect_null(brms:::cens_validated_reason(vs_fake(fit_pois, NULL)))
+
+  # the traditional projection ignores the censoring: refused
+  fit_gc <- ref_fit_glm(y | cens(cc) ~ x1 + x2, dat, gaussian(),
+                        glm_formula = y ~ x1 + x2)
+  prj <- SW(projpred::project(fit_gc, predictor_terms = "x1", ndraws = 100,
+                              seed = 32))
+  expect_error(as_brmsfit(prj), "cens\\(\\) is supported only with the latent")
+  vs_gc <- SW(projpred::varsel(fit_gc, latent = TRUE, nterms_max = 1,
+                               dis = as.vector(as.matrix(fit_gc,
+                                                         variable = "sigma")),
+                               seed = 33, verbose = FALSE))
+  expect_error(as_brmsfit(vs_gc, nterms = 1, latent = FALSE),
+               "cens\\(\\) is supported only with the latent")
 })

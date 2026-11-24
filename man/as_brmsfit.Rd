@@ -52,6 +52,8 @@ projection. See section Details.}
 }
 \value{
 An object of class \code{c("brmsfit_projection", "brmsfit")}.
+  \code{summary} and \code{print} of it name the projection approach of
+  the submodel (latent, traditional or augmented-data).
 }
 \description{
 Convert an object into a \code{brmsfit}. The method for a \pkg{projpred}
@@ -158,8 +160,17 @@ loo_compare(fit, fit_prj, criterion = "kfold")
   traditional or augmented-data projection; \code{gaussian},
   \code{bernoulli}, \code{binomial}, \code{poisson}, \code{cumulative},
   \code{negbinomial}, \code{weibull} and \code{lognormal} with the latent
-  projection. Not supported: multivariate models, other families, addition
-  terms other than \code{trials} and \code{weights}, \code{cumulative}
+  projection. Addition terms: \code{trials} and \code{weights}, and
+  \code{cens} with the latent projection (the traditional projection of
+  \pkg{projpred} ignores the censoring). With \code{cens}, \code{log_lik}
+  and the LOO without validated search use the censoring, as for other
+  \code{brmsfit} objects. The validated elpd of a \code{vsel} object is
+  stored only if the response-scale log likelihood of the latent
+  projection uses the censoring (it has the attribute \code{cens_var}, see
+  \code{\link[projpred:extend_family]{projpred::extend_family}}) and
+  there is no interval censoring.
+  Not supported: multivariate models, other families, other addition
+  terms, \code{cumulative}
   thresholds other than \code{"flexible"}, clustered projected
   draws, and \code{te}, \code{ti}, Gaussian-process, \code{mo}, \code{me},
   \code{mi} and \code{cs} terms. The submodel uses the default priors and
