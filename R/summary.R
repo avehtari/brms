@@ -333,18 +333,20 @@ print.brmssummary <- function(x, digits = 2,
     cat("\n")
   }
   if (!short) {
-    is_projection <- identical(x$sampler, "projection")
-    if (is_projection) {
-      if (length(x$projection_approach)) {
-        cat(paste0("Draws were projected from the reference model\n(",
-                   x$projection_approach, " projection). "))
-      } else {
-        cat("Draws were projected from the reference model. ")
+    if (identical(x$sampler, "projection")) {
+      approach <- if (length(x$projection_approach)) {
+        paste0(" (", x$projection_approach, " projection)")
       }
-    } else {
-      cat(paste0("Draws were sampled using ", x$sampler, ". "))
+      cat(paste0(
+        "Draws were projected from the reference model", approach, ".\n",
+        "For each parameter, Bulk_ESS and Tail_ESS are effective sample size\n",
+        "measures, and Rhat is the potential scale reduction factor on split\n",
+        "chains (at convergence, Rhat = 1).\n"
+      ))
+      return(invisible(x))
     }
-    if (x$algorithm == "sampling" || is_projection) {
+    cat(paste0("Draws were sampled using ", x$sampler, ". "))
+    if (x$algorithm == "sampling") {
       if (isTRUE(x$has_rhat)) {
         cat(paste0(
           "For each parameter, Bulk_ESS\n",
