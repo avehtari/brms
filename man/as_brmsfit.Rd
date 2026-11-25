@@ -172,9 +172,13 @@ loo_compare(fit, fit_prj, criterion = "kfold")
   attribute \code{cens_var}, see
   \code{\link[projpred:extend_family]{projpred::extend_family}}) and
   there is no interval censoring. With \code{trunc}, it is stored only if
-  the response-scale log likelihood comes from \pkg{brms}, which uses the
-  truncation. Versions of \pkg{brms} that define it do so only if the
-  bounds are the same for all observations.
+  the response-scale log likelihood uses the truncation: it has the
+  attribute \code{trunc_bounds}, which \pkg{brms} (not \pkg{projpred})
+  defines. Only the presence of the attribute counts. Versions of
+  \pkg{brms} that define the response-scale functions define them, with
+  this attribute, only if the bounds are the same for all observations.
+  With a custom \code{cvrefbuilder}, the reference models of the folds
+  must use the same response-scale functions.
   Not supported: multivariate models, other families, other addition
   terms, \code{cumulative}
   thresholds other than \code{"flexible"}, clustered projected

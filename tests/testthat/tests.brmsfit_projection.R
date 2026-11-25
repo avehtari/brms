@@ -1001,13 +1001,12 @@ test_that("as_brmsfit() supports trunc() with the latent projection", {
   expect_equal(unname(posterior_epred(fit_prj)),
                mu + sigma * dnorm(mu / sigma) / pnorm(mu / sigma))
 
-  # The validated elpd only if the response-scale log likelihood is that of
-  # brms (which uses the truncation). K-fold CV, because the latent LOO of
-  # projpred needs a response-scale log likelihood.
-  is_brms_fun <- function(f) {
-    is.function(f) && identical(topenv(environment(f)), asNamespace("brms"))
-  }
-  msg_trunc <- "only the brms functions use trunc\\(\\)"
+  # The validated elpd only if the response-scale log likelihood has the
+  # attribute 'trunc_bounds' (it uses the truncation). K-fold CV, because
+  # the latent LOO of projpred needs a response-scale log likelihood.
+  msg_trunc <- "does not show that it uses trunc\\(\\)"
+  # brms versions with response-scale functions set the attribute
+  has_brms_oscale <- exists("latent_oscale_funs", asNamespace("brms"))
   K <- 4
   folds <- rep(seq_len(K), length.out = n)
   kfold_latent <- function(formula, family, glm_formula, ...) {
@@ -1031,7 +1030,9 @@ test_that("as_brmsfit() supports trunc() with the latent projection", {
                         cnt ~ x1 + x2)
   for (vs in list(vs_gt, vs_pt)) {
     lppd <- vs$summaries$sub[[2]]$oscale$lppd
-    if (is_brms_fun(vs$refmodel$family$latent_ll_oscale)) {
+    ll_fun <- vs$refmodel$family$latent_ll_oscale
+    expect_equal(!is.null(attr(ll_fun, "trunc_bounds")), has_brms_oscale)
+    if (has_brms_oscale) {
       fit_v <- SW(suppressMessages(as_brmsfit(vs, nterms = 1, ndraws = 100)))
       expect_equal(unname(fit_v$criteria$kfold$pointwise[, "elpd_kfold"]),
                    lppd)
@@ -1051,9 +1052,9 @@ test_that("as_brmsfit() supports trunc() with the latent projection", {
   vs_fake <- function(fit, ll_fun) {
     list(refmodel = list(fit = fit, family = list(latent_ll_oscale = ll_fun)))
   }
-  ll_brms <- function(...) NULL
-  environment(ll_brms) <- asNamespace("brms")
-  expect_null(brms:::trunc_validated_reason(vs_fake(fit_gt, ll_brms)))
+  ll_trunc <- structure(function(...) NULL,
+                        trunc_bounds = list(lb = 0, ub = Inf))
+  expect_null(brms:::trunc_validated_reason(vs_fake(fit_gt, ll_trunc)))
   expect_match(
     brms:::trunc_validated_reason(vs_fake(fit_gt, function(...) 1)),
     msg_trunc

@@ -146,9 +146,13 @@
 #'   attribute \code{cens_var}, see
 #'   \code{\link[projpred:extend_family]{projpred::extend_family}}) and
 #'   there is no interval censoring. With \code{trunc}, it is stored only if
-#'   the response-scale log likelihood comes from \pkg{brms}, which uses the
-#'   truncation. Versions of \pkg{brms} that define it do so only if the
-#'   bounds are the same for all observations.
+#'   the response-scale log likelihood uses the truncation: it has the
+#'   attribute \code{trunc_bounds}, which \pkg{brms} (not \pkg{projpred})
+#'   defines. Only the presence of the attribute counts. Versions of
+#'   \pkg{brms} that define the response-scale functions define them, with
+#'   this attribute, only if the bounds are the same for all observations.
+#'   With a custom \code{cvrefbuilder}, the reference models of the folds
+#'   must use the same response-scale functions.
 #'   Not supported: multivariate models, other families, other addition
 #'   terms, \code{cumulative}
 #'   thresholds other than \code{"flexible"}, clustered projected
@@ -293,18 +297,18 @@ check_projection_ad <- function(bform, latent) {
 }
 
 # NULL if the validated elpd of 'vsel' can be used for a model with trunc(),
-# otherwise the reason for the LOO without validated search: only the
-# response-scale functions of brms use the truncation
+# otherwise the reason for the LOO without validated search: the
+# response-scale log likelihood uses the truncation only if it has the
+# attribute 'trunc_bounds' (the brms functions set it)
 trunc_validated_reason <- function(vsel) {
   fit <- vsel$refmodel$fit
   if (!"trunc" %in% names(brmsterms(formula(fit))$adforms)) {
     return(NULL)
   }
   ll_fun <- vsel$refmodel$family$latent_ll_oscale
-  if (!is.function(ll_fun) ||
-      !identical(topenv(environment(ll_fun)), asNamespace("brms"))) {
-    return(paste0("the response-scale log likelihood does not come from ",
-                  "brms; only the brms functions use trunc()"))
+  if (is.null(attr(ll_fun, "trunc_bounds"))) {
+    return(paste0("the response-scale log likelihood does not show that it ",
+                  "uses trunc() (no attribute 'trunc_bounds')"))
   }
   NULL
 }
