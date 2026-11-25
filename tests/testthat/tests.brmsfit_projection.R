@@ -1076,3 +1076,87 @@ test_that("as_brmsfit() supports trunc() with the latent projection", {
     "cens\\(\\) and trunc\\(\\) are .* the censoring and the truncation"
   )
 })
+
+test_that("as_brmsfit() converts projections with smooth and group terms", {
+  set.seed(301)
+  n_sm <- 60
+  dat_sm <- data.frame(x = runif(n_sm), v = rnorm(n_sm), x2 = rnorm(n_sm),
+                       g = factor(rep(paste0("g", 1:6), length.out = n_sm)))
+  eff_g <- c(-0.6, -0.3, 0, 0.2, 0.4, 0.5)[as.integer(dat_sm$g)]
+  eta_sm <- sin(6 * dat_sm$x) + 0.5 * dat_sm$v + eff_g
+  dat_sm$y <- eta_sm + rnorm(n_sm, 0, 0.3)
+  dat_sm$yc <- rpois(n_sm, exp(eta_sm))
+  # existing levels of g only: brms draws new levels at random
+  nd_sm <- dat_sm[c(2, 9, 17, 30), ]
+  nd_sm$x <- c(0.1, 0.4, 0.6, 0.9)
+  # draws of the reference model: the SDs log-normal, the others normal
+  ref_fit_gamm <- function(formula, family, seed) {
+    fit0 <- SW(brm(formula, data = dat_sm, family = family, empty = TRUE))
+    nms <- brms:::projection_par_names(fit0)
+    is_aux <- grepl("^(sds?_|sigma$)", nms)
+    cf <- setNames(rep(0, sum(!is_aux)), nms[!is_aux])
+    cf[c("b_Intercept", "b_v", "b_x2")] <- c(0.2, 0.5, 0.7)
+    cf[grepl("^bs_", names(cf))] <- 1
+    is_s <- grepl("^s_", names(cf))
+    cf[is_s] <- rep(c(0.8, -0.5), length.out = sum(is_s))
+    cf[grepl("^r_g", names(cf))] <- c(-0.6, -0.3, 0, 0.2, 0.4, 0.5)
+    aux <- as.list(setNames(rep(0.5, sum(is_aux)), nms[is_aux]))
+    ref_fit_draws(formula, dat_sm, family, cf = cf, aux = aux, seed = seed)
+  }
+  # the projection gives the predictions and the group SD of projpred
+  expect_prj_conversion <- function(prj, info) {
+    fit_prj <- SW(as_brmsfit(prj))
+    keep <- fit_prj$projpred$draw_ids_prj
+    expect_equal(unname(posterior_epred(fit_prj)),
+                 sub_rows(projpred::proj_epred(prj), keep), info = info)
+    expect_equal(
+      unname(log_lik(fit_prj)),
+      sub_rows(projpred::proj_linpred(prj, integrated = FALSE)$lpd, keep),
+      info = info
+    )
+    expect_equal(unname(posterior_epred(fit_prj, newdata = nd_sm)),
+                 sub_rows(projpred::proj_epred(prj, newdata = nd_sm), keep),
+                 info = info)
+    # the group SD of the submodel fit of the first draw (projpred's own
+    # multilevel fit, an lme4 fit, or the lme4 part of a gamm4 fit)
+    fit_1 <- prj$outdmin[[keep[1]]]
+    if (inherits(fit_1, "projpred_mlvl")) {
+      sd_1 <- fit_1$sd[["g"]]
+    } else {
+      mer_1 <- if (inherits(fit_1, "gamm4")) fit_1$mer else fit_1
+      sd_1 <- attr(lme4::VarCorr(mer_1)$g, "stddev")
+    }
+    expect_equal(as.matrix(fit_prj, variable = "sd_g__Intercept")[1, 1],
+                 unname(sd_1), info = info)
+    fit_prj
+  }
+  # (A Bernoulli GAMM projection of these data gives a singular gamm4 fit.)
+  cases <- list(
+    gaussian = list(y ~ s(x) + v + x2 + (1 | g), gaussian(), 302),
+    poisson = list(yc ~ s(x) + v + x2 + (1 | g), poisson(), 303)
+  )
+  for (fam_nm in names(cases)) {
+    cs <- cases[[fam_nm]]
+    fit_sm <- ref_fit_gamm(cs[[1]], cs[[2]], seed = cs[[3]])
+    # GLMM submodel (also with projpred 3.0.0)
+    prj_mm <- SW(projpred::project(fit_sm, predictor_terms = c("v", "(1 | g)"),
+                                   ndraws = 100, seed = 305))
+    expect_prj_conversion(prj_mm, info = paste(fam_nm, "GLMM"))
+    # GAMM submodel
+    prj <- SW(projpred::project(fit_sm,
+                                predictor_terms = c("s(x)", "v", "(1 | g)"),
+                                ndraws = 100, seed = 304))
+    expect_s3_class(prj$outdmin[[1]], "gamm4")
+    msg_am <- tryCatch({
+      as.matrix(prj)
+      ""
+    }, error = conditionMessage)
+    skip_if(grepl("(GAMMs) yet", msg_am, fixed = TRUE),
+            "projpred without GAMM support in as.matrix()")
+    fit_prj <- expect_prj_conversion(prj, info = paste(fam_nm, "GAMM"))
+    expect_true(all(c("sds_sx_1", "sd_g__Intercept", "r_g[g1,Intercept]") %in%
+                      variables(fit_prj)), info = fam_nm)
+    expect_false(anyNA(as.matrix(fit_prj, variable = "sds_sx_1")),
+                 info = fam_nm)
+  }
+})
