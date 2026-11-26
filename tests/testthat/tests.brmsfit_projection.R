@@ -1160,3 +1160,63 @@ test_that("as_brmsfit() converts projections with smooth and group terms", {
                  info = fam_nm)
   }
 })
+
+test_that(paste(
+  "as_brmsfit() returns the reference model fit for the submodel with all",
+  "terms, and projects all draws by default"
+), {
+  # more draws than the earlier default of 400:
+  fit_small <- ref_fit_glm(y ~ x1 + x2, dat, gaussian(), ndraws = 600)
+  vs_full <- SW(projpred::varsel(fit_small, seed = 5, verbose = FALSE))
+  # a smaller submodel: by default, all reference model draws are projected
+  fit_1 <- SW(as_brmsfit(vs_full, nterms = 1, loo = FALSE))
+  expect_true(is.brmsfit_projection(fit_1))
+  expect_equal(ndraws(fit_1), 600)
+  expect_equal(nchains(fit_1), nchains(fit_small))
+  expect_error(SW(as_brmsfit(vs_full, nterms = c(1, 2))), "single value")
+  skip_if(is.null(vs_full$full_ref),
+          "projpred without the reference model results for the full size")
+  expect_true(vs_full$full_ref)
+  msg_ref <- "returns the reference model fit"
+  # (a fit with a 'file' is not saved)
+  vs_file <- vs_full
+  vs_file$refmodel$fit$file <- tempfile(fileext = ".rds")
+  expect_null(vs_file$refmodel$fit$criteria$loo)
+  expect_message(fit_full <- SW(as_brmsfit(vs_file, nterms = 2)), msg_ref)
+  expect_false(file.exists(vs_file$refmodel$fit$file))
+  expect_false(is.brmsfit_projection(fit_full))
+  expect_equal(as_draws_matrix(fit_full), as_draws_matrix(fit_small))
+  expect_s3_class(fit_full$criteria$loo, "psis_loo")
+  # the 'loo' criterion and the reference model results of projpred's LOO:
+  cvvs <- SW(projpred::cv_varsel(fit_small, validate_search = FALSE,
+                                 seed = 5, verbose = FALSE))
+  expect_message(fit_cv <- SW(as_brmsfit(cvvs, nterms = 2)), msg_ref)
+  # (brms uses the relative efficiency of the chains, projpred r_eff = 1)
+  expect_equal(unname(fit_cv$criteria$loo$pointwise[, "elpd_loo"]),
+               unname(cvvs$summaries$ref$lppd), tolerance = 1e-3)
+  # guards: a reference model fit that is not a brmsfit, no suggested size
+  vs_bad <- vs_full
+  vs_bad$refmodel$fit <- unclass(fit_small)
+  expect_error(as_brmsfit(vs_bad, nterms = 2), "must be a 'brmsfit'")
+  local_mocked_bindings(suggest_size = function(...) NA, .package = "projpred")
+  expect_error(as_brmsfit(vs_full), "gave no submodel size")
+  # all terms as 'predictor_terms': a projection, and the LOO without
+  # validated search (projpred has the reference model results for this size)
+  vs_val_full <- SW(projpred::cv_varsel(fit_small, validate_search = TRUE,
+                                        seed = 5, verbose = FALSE))
+  expect_message(
+    fit_pt <- SW(as_brmsfit(vs_val_full,
+                            predictor_terms = vs_val_full$predictor_ranking,
+                            ndraws = 100)),
+    "those of the reference model"
+  )
+  expect_true(is.brmsfit_projection(fit_pt))
+  expect_s3_class(fit_pt$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+  expect_message(fit_noloo <- as_brmsfit(vs_full, nterms = 2, loo = FALSE),
+                 msg_ref)
+  expect_null(fit_noloo$criteria$loo)
+  # a projection that holds reference model draws:
+  prj <- SW(projpred::project(vs_full, nterms = 2, ndraws = 100))
+  expect_message(fit_prj <- as_brmsfit(prj, loo = FALSE), msg_ref)
+  expect_equal(as_draws_matrix(fit_prj), as_draws_matrix(fit_small))
+})

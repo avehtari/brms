@@ -11,7 +11,7 @@ as_brmsfit(x, ...)
 
 \method{as_brmsfit}{projection}(x, loo = TRUE, ...)
 
-\method{as_brmsfit}{vsel}(x, nterms = NULL, ndraws = 400, loo = TRUE, latent = NULL, ...)
+\method{as_brmsfit}{vsel}(x, nterms = NULL, ndraws = NULL, loo = TRUE, latent = NULL, ...)
 
 is.brmsfit_projection(x)
 }
@@ -40,8 +40,12 @@ the submodel in the result (as \code{\link{add_criterion}} does).}
 (the default), \code{\link[projpred:suggest_size]{projpred::suggest_size}}
 gives it.}
 
-\item{ndraws}{Number of projected draws (default 400). The draws are a
-thinned subset of the reference model draws.}
+\item{ndraws}{Number of projected draws. If \code{NULL} (the default), all
+draws of the reference model are projected. Otherwise, the draws are a
+thinned subset of the reference model draws. The computation time and
+the memory use grow with the number of draws: each draw is one submodel
+fit. For multilevel or additive submodels and many observations, a
+smaller value (for example 400) is faster.}
 
 \item{latent}{For the \code{vsel} method, \code{NULL} or a logical value.
 If \code{NULL} (the default), the projection onto the submodel uses the
@@ -51,7 +55,9 @@ the latent projection; if \code{FALSE}, the traditional (or, for
 projection. See section Details.}
 }
 \value{
-An object of class \code{c("brmsfit_projection", "brmsfit")}.
+An object of class \code{c("brmsfit_projection", "brmsfit")}, or,
+  for the submodel with all terms of the reference model (see Details),
+  the reference model fit.
   \code{summary} and \code{print} of it name the projection approach of
   the submodel (latent, traditional or augmented-data).
 }
@@ -69,6 +75,20 @@ Each projected draw comes from one draw of the reference model, so
   it keeps the chain of that draw. Rhat and ESS of the result describe the
   MCMC error of the projected draws. If the chains get different numbers of
   projected draws, the last draws of the longer chains are dropped.
+
+  If the submodel has all terms of the reference model and \pkg{projpred}
+  gives the results of the reference model for it (element
+  \code{full_ref} of the \code{vsel} object, or a \code{projection} that
+  holds reference model draws), \code{as_brmsfit} returns the reference
+  model fit with all its draws, with a message. \code{ndraws} has no
+  effect then. With \code{loo = TRUE}, it adds the \code{"loo"} criterion
+  (the PSIS-LOO of the reference model) if the fit has none. It does not
+  add a \code{"kfold"} or \code{"loo_subsample"} criterion for a K-fold
+  or subsampled \code{vsel} object; use \code{\link{add_criterion}} for
+  these. This applies only to the projection approach of the search and
+  to \code{nterms}: with another \code{latent}, or with
+  \code{predictor_terms} that hold all terms, the method projects, and the
+  stored LOO is the LOO without validated search.
 
   The method for a \code{vsel} object calls
   \code{\link[projpred:project]{projpred::project}} with \code{nterms} and

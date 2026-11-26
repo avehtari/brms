@@ -23,8 +23,12 @@
 #'   \code{nterms} terms of the predictor ranking of \code{x}). If \code{NULL}
 #'   (the default), \code{\link[projpred:suggest_size]{projpred::suggest_size}}
 #'   gives it.
-#' @param ndraws Number of projected draws (default 400). The draws are a
-#'   thinned subset of the reference model draws.
+#' @param ndraws Number of projected draws. If \code{NULL} (the default), all
+#'   draws of the reference model are projected. Otherwise, the draws are a
+#'   thinned subset of the reference model draws. The computation time and
+#'   the memory use grow with the number of draws: each draw is one submodel
+#'   fit. For multilevel or additive submodels and many observations, a
+#'   smaller value (for example 400) is faster.
 #' @param latent For the \code{vsel} method, \code{NULL} or a logical value.
 #'   If \code{NULL} (the default), the projection onto the submodel uses the
 #'   projection approach of the search in \code{x}. If \code{TRUE}, it uses
@@ -43,6 +47,20 @@
 #'   it keeps the chain of that draw. Rhat and ESS of the result describe the
 #'   MCMC error of the projected draws. If the chains get different numbers of
 #'   projected draws, the last draws of the longer chains are dropped.
+#'
+#'   If the submodel has all terms of the reference model and \pkg{projpred}
+#'   gives the results of the reference model for it (element
+#'   \code{full_ref} of the \code{vsel} object, or a \code{projection} that
+#'   holds reference model draws), \code{as_brmsfit} returns the reference
+#'   model fit with all its draws, with a message. \code{ndraws} has no
+#'   effect then. With \code{loo = TRUE}, it adds the \code{"loo"} criterion
+#'   (the PSIS-LOO of the reference model) if the fit has none. It does not
+#'   add a \code{"kfold"} or \code{"loo_subsample"} criterion for a K-fold
+#'   or subsampled \code{vsel} object; use \code{\link{add_criterion}} for
+#'   these. This applies only to the projection approach of the search and
+#'   to \code{nterms}: with another \code{latent}, or with
+#'   \code{predictor_terms} that hold all terms, the method projects, and the
+#'   stored LOO is the LOO without validated search.
 #'
 #'   The method for a \code{vsel} object calls
 #'   \code{\link[projpred:project]{projpred::project}} with \code{nterms} and
@@ -214,7 +232,9 @@
 #'   supported, because \pkg{projpred} fits the submodels with the default
 #'   knots.
 #'
-#' @return An object of class \code{c("brmsfit_projection", "brmsfit")}.
+#' @return An object of class \code{c("brmsfit_projection", "brmsfit")}, or,
+#'   for the submodel with all terms of the reference model (see Details),
+#'   the reference model fit.
 #'   \code{summary} and \code{print} of it name the projection approach of
 #'   the submodel (latent, traditional or augmented-data).
 #'
@@ -243,7 +263,7 @@ as_brmsfit.projection <- function(x, loo = TRUE, ...) {
 
 #' @rdname as_brmsfit
 #' @export
-as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = 400, loo = TRUE,
+as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = NULL, loo = TRUE,
                             latent = NULL, ...) {
   require_package("projpred", version = "3.0.0")
   loo <- as_one_logical(loo)
@@ -261,6 +281,27 @@ as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = 400, loo = TRUE,
     if (is.brmsfit(x$refmodel$fit)) {
       check_projection_ad(formula(x$refmodel$fit), latent)
     }
+    if (isTRUE(x$full_ref) && is.null(dots[["predictor_terms"]])) {
+      # projpred gives the results of the reference model for the submodel
+      # with all terms of the reference model (projpred::project() would
+      # return thinned reference model draws for it)
+      if (!is.brmsfit(x$refmodel$fit)) {
+        stop2("The reference model fit must be a 'brmsfit'.")
+      }
+      if (is.null(nterms)) {
+        nterms <- projpred::suggest_size(x, warnings = FALSE)
+        if (length(nterms) != 1L || is.na(nterms)) {
+          stop2("projpred::suggest_size() gave no submodel size; ",
+                "give 'nterms'.")
+        }
+      }
+      if (length(nterms) == 1L &&
+          isTRUE(nterms == length(x$predictor_ranking))) {
+        return(full_ref_fit(x$refmodel$fit, add_loo = loo))
+      }
+    }
+    # all draws of the reference model by default
+    ndraws <- ndraws %||% length(x$refmodel$wdraws_ref)
     prj <- projpred::project(x, nterms = nterms, ndraws = ndraws, ...)
     if (!inherits(prj, "projection")) {
       stop2("Use a single value of 'nterms'.")
@@ -294,6 +335,22 @@ check_projection_ad <- function(bform, latent) {
           paste("the", what, collapse = " and "), ").")
   }
   invisible(NULL)
+}
+
+# the reference model fit 'fit' as the result of as_brmsfit() for the
+# submodel with all terms of the reference model, for which projpred gives the
+# results of the reference model
+# @param add_loo add the "loo" criterion if the fit has none?
+full_ref_fit <- function(fit, add_loo = TRUE) {
+  message("The submodel has all terms of the reference model, so ",
+          "as_brmsfit() returns the reference model fit (all its draws)",
+          if (add_loo) "; its 'loo' criterion is the PSIS-LOO of this fit",
+          ".")
+  if (add_loo && is.null(fit$criteria$loo)) {
+    # not add_criterion(), which saves a fit that has a 'file'
+    fit$criteria$loo <- loo.brmsfit(fit)
+  }
+  fit
 }
 
 # NULL if the validated elpd of 'vsel' can be used for a model with trunc(),
@@ -397,6 +454,8 @@ project_other_approach <- function(vsel, latent, nterms, ndraws, ...) {
     refm_args$dis <- as.vector(as.matrix(fit, variable = "sigma"))
   }
   refm <- do_call(projpred::get_refmodel, refm_args)
+  # all draws of the reference model by default
+  ndraws <- ndraws %||% ndraws(fit)
   args <- c(list(refm, predictor_terms = terms, ndraws = ndraws), dots)
   do_call(projpred::project, args)
 }
@@ -410,6 +469,11 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   fit <- refm$fit
   if (!is.brmsfit(fit)) {
     stop2("The reference model fit must be a 'brmsfit'.")
+  }
+  if (inherits(prj$outdmin, "projpred_ref_draws")) {
+    # thinned reference model draws for the submodel with all terms of the
+    # reference model (see projpred::project())
+    return(full_ref_fit(fit, add_loo = loo))
   }
   bform <- formula(fit)
   if (is.mvbrmsformula(bform)) {
@@ -578,6 +642,14 @@ validated_info <- function(vsel, pred_terms) {
     return(message_nonvalidated(
       "no cross-validation results for this submodel size"
     ))
+  }
+  if (isTRUE(vsel$full_ref) && k == length(vsel$predictor_ranking)) {
+    # projpred gives the results of the reference model for this size, not
+    # those of the projection
+    return(message_nonvalidated(paste(
+      "the cross-validation results of the submodel with all terms are",
+      "those of the reference model"
+    )))
   }
   n <- vsel$nobs_train
   if (identical(vsel$cv_method, "kfold")) {
