@@ -304,6 +304,20 @@ test_that("as_brmsfit() refuses unsupported projections", {
   prj_te <- prj
   prj_te$predictor_terms <- c("x1", "te(x2)")
   expect_error(as_brmsfit(prj_te), "te\\(\\)")
+  # a family without support
+  prj_fam <- prj
+  prj_fam$refmodel$fit$formula$family <- student()
+  expect_error(as_brmsfit(prj_fam), "Family 'student' is not supported.",
+               fixed = TRUE)
+  prj_lat <- SW(suppressMessages(projpred::project(
+    fit_bern, latent = TRUE, predictor_terms = "x1", ndraws = 100, seed = 10
+  )))
+  prj_lat$refmodel$fit$formula$family <- student()
+  expect_error(
+    as_brmsfit(prj_lat),
+    "Family 'student' is not supported with the latent projection.",
+    fixed = TRUE
+  )
   # 'abs(x2)' contains "s(", but it is not a smooth term
   fit_abs <- ref_fit_glm(yb ~ x1 + abs(x2), dat, bernoulli())
   prj_abs <- projpred::project(fit_abs, predictor_terms = c("x1", "abs(x2)"),

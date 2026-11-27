@@ -421,7 +421,7 @@ project_other_approach <- function(vsel, latent, nterms, ndraws, ...) {
             "the latent projection; use 'latent = TRUE'.")
     }
     stop2("Family '", fam$family, "' is not supported",
-          if (latent) " with the latent projection", ".")
+          str_if(latent, " with the latent projection"), ".")
   }
   if (latent && fam$family %in% c("gaussian", "lognormal") &&
       fam$link != "identity") {
@@ -485,7 +485,7 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
     projection_families()
   if (!fam$family %in% fams_ok) {
     stop2("Family '", fam$family, "' is not supported",
-          if (latent) " with the latent projection", ".")
+          str_if(latent, " with the latent projection"), ".")
   }
   if (latent && fam$family %in% c("gaussian", "lognormal") &&
       fam$link != "identity") {
