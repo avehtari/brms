@@ -26,11 +26,9 @@ is.brmsfit_projection(x)
 
 \item{...}{For the \code{vsel} method, further arguments passed to
 \code{\link[projpred:project]{projpred::project}}. If they include
-\code{predictor_terms}, these terms replace \code{nterms}, and the
-stored LOO is the LOO without validated search unless the terms are the
-first terms of the predictor ranking (and \code{latent} is the approach
-of the search). \code{nclusters} and
-\code{refit_prj = FALSE} are not supported. Otherwise unused.}
+\code{predictor_terms}, these terms replace \code{nterms}.
+\code{nclusters} and \code{refit_prj = FALSE} are not supported. The
+\code{projection} method does not use \code{...}.}
 
 \item{loo}{Logical. If \code{TRUE} (the default), store a LOO object of
 the submodel in the result (as \code{\link{add_criterion}} does).}
@@ -62,203 +60,113 @@ An object of class \code{c("brmsfit_projection", "brmsfit")}, or,
   the submodel (latent, traditional or augmented-data).
 }
 \description{
-Convert an object into a \code{brmsfit}. The method for a \pkg{projpred}
-\code{projection} object, made with a \code{brmsfit} reference model,
-converts the projected draws into a \code{brmsfit} of the submodel. The
-result has class \code{brmsfit_projection}, so that the post-processing
-methods of \pkg{brms} (\code{summary}, \code{predict},
-\code{conditional_effects}, \code{pp_check}, \dots) work with the projected
+The methods for \pkg{projpred} objects convert the projected draws of a
+submodel into a \code{brmsfit}, if the reference model is a
+\code{brmsfit}. The result has class \code{brmsfit_projection}, so
+\code{summary}, \code{predict}, \code{conditional_effects},
+\code{pp_check} and other \pkg{brms} functions work on the projected
 draws.
 }
 \details{
-Each projected draw comes from one draw of the reference model, so
-  it keeps the chain of that draw. Rhat and ESS of the result describe the
-  MCMC error of the projected draws. If the chains get different numbers of
-  projected draws, the last draws of the longer chains are dropped.
+Each projected draw comes from one draw of the reference model
+  (its reference draw) and keeps the chain of that draw. Rhat and ESS of
+  the result describe the MCMC error of the projected draws.
+  \code{as_brmsfit} sets up the submodel with the default priors and
+  \code{\link{brmsformula}} options of \pkg{brms}. It does not copy them
+  from the reference model.
 
-  If the submodel has all terms of the reference model and \pkg{projpred}
-  gives the results of the reference model for it (element
-  \code{full_ref} of the \code{vsel} object, or a \code{projection} that
-  holds reference model draws), \code{as_brmsfit} returns the reference
-  model fit with all its draws, with a message. \code{ndraws} has no
-  effect then. With \code{loo = TRUE}, it adds the \code{"loo"} criterion
-  (the PSIS-LOO of the reference model) if the fit has none. It does not
-  add a \code{"kfold"} or \code{"loo_subsample"} criterion for a K-fold
-  or subsampled \code{vsel} object; use \code{\link{add_criterion}} for
-  these. This applies only to the projection approach of the search and
-  to \code{nterms}: with another \code{latent}, or with
-  \code{predictor_terms} that hold all terms, the method projects, and the
-  stored LOO is the LOO without validated search.
+  For the submodel with all terms of the reference model, \pkg{projpred}
+  can return the results of the reference model. \code{as_brmsfit} then
+  returns the reference model fit with all its draws and gives a message.
 
-  The method for a \code{vsel} object calls
-  \code{\link[projpred:project]{projpred::project}} with \code{nterms} and
-  \code{ndraws}. If \code{x} comes from
-  \code{\link[projpred:cv_varsel]{projpred::cv_varsel}} with
-  \code{validate_search = TRUE}, the result stores the pointwise
-  cross-validated elpd of the submodel size from \pkg{projpred}:
+  \bold{Stored cross-validation results}
+
+  With \code{loo = TRUE}, the result stores a \code{"loo"} criterion, and
+  \code{loo} returns it. This criterion is the LOO without validated
+  search: a LOO of the submodel, computed with the importance ratios of
+  the reference model. The LOO without validated search does not include
+  the selection of the predictor terms.
+
+  \code{\link[projpred:cv_varsel]{cv_varsel}} with
+  \code{validate_search = TRUE} computes an elpd that includes the
+  selection of the predictor terms. This validated elpd does not include
+  the choice of \code{nterms}. For the latent projection, it is the elpd
+  on the response scale. If \code{x} has the validated elpd,
+  \code{as_brmsfit} stores it for the submodel size:
   \itemize{
-  \item LOO-CV with all observations: the \code{"loo"} criterion.
-  \item LOO-CV with \code{nloo} smaller than the number of observations:
-  the \code{"loo_subsample"} criterion, a subsampled LOO object of
-  \pkg{loo} (difference estimator with the fast LOO of \pkg{projpred} as
-  the approximation). The \code{"loo"} criterion is then the LOO without
-  validated search. \code{\link{loo_compare}} of \pkg{brms} has no
-  \code{"loo_subsample"} criterion, so compare the stored objects with
-  \code{\link[loo:loo_compare]{loo::loo_compare}}, for example
-  \code{loo::loo_compare(fit$criteria$loo,
-  fit_prj$criteria$loo_subsample)}. For the same subsample in the
-  reference model, use \code{add_criterion(fit, "loo_subsample",
-  observations = fit_prj$criteria$loo_subsample)}.
-  \item K-fold CV: the \code{"kfold"} criterion. The \code{"loo"}
-  criterion is then the LOO without validated search.
+  \item LOO-CV with all observations: as the \code{"loo"} criterion, in
+  place of the LOO without validated search.
+  \item LOO-CV with \code{nloo} below the number of observations: as the
+  \code{"loo_subsample"} criterion.
+  \item K-fold CV: as the \code{"kfold"} criterion.
   }
-  This elpd includes the selection of the predictor terms (the search runs
-  again in each fold), but not the choice of \code{nterms}. The values come
-  from the evaluation draws of \code{cv_varsel}. \code{p_loo}
-  (\code{p_kfold}) is the lpd of the projected draws minus the elpd, so it
-  mixes two sets of draws and includes the optimism of the selection. For
-  LOO-CV, the Pareto k diagnostics are those of the PSIS-LOO weights of the
-  reference model (from all its draws), which \code{cv_varsel} uses. The
-  LOO object has no MCSE. The subsampled LOO object uses the MCSE of the
-  LOO without validated search as an approximation; as in
-  \code{\link[loo:loo_subsample]{loo::loo_subsample}}, its MCSE sums over
-  the subsampled observations only. \code{update()} of the subsampled LOO
-  object with more observations is not possible.
+  If \code{as_brmsfit} finds that it cannot use the validated elpd for
+  the submodel, it stores only the LOO without validated search and names
+  the reason in a message.
 
-  For a K-fold comparison with the reference model on the same folds, give
-  the folds and fits of a \code{\link{kfold}} result of the reference
-  model to \code{cv_varsel} (no further refits; do not use \code{Ksub}):
-  \preformatted{
-folds <- loo::kfold_split_random(K = 5, N = nobs(fit))
-fit <- add_criterion(fit, "kfold", folds = folds, save_fits = TRUE)
-cvfits <- structure(fit$criteria$kfold$fits[, "fit"],
-                    folds = attr(fit$criteria$kfold, "folds"))
-vs <- projpred::cv_varsel(fit, cv_method = "kfold", cvfits = cvfits)
-fit_prj <- as_brmsfit(vs, nterms = 2)
-loo_compare(fit, fit_prj, criterion = "kfold")
-  }
-  \code{as_brmsfit} gives a message if the folds or fold labels of
-  \code{cv_varsel} differ from those of a stored \code{"kfold"} criterion
-  of the reference model fit given to \code{cv_varsel}, or if
-  \code{cv_varsel} made its own folds. \code{cv_varsel} must
-  run with the option
-  \code{projpred.mlvl_pred_new = FALSE} (the default); if the option is
-  \code{TRUE} now and the submodel has group-level terms, the result
-  stores the LOO without validated search. In all other cases, the stored
-  LOO is the LOO without validated search (see below). For a
-  \code{projection} object, the stored LOO is always the LOO without
-  validated search; use the \code{vsel} method for the validated elpd.
+  \code{as_brmsfit} cannot check two conditions of the validated elpd.
+  \code{cv_varsel} must run with the option
+  \code{projpred.mlvl_pred_new = FALSE} (the default). With a custom
+  \code{cvrefbuilder}, the reference models of the folds must use the
+  same response-scale functions.
 
-  The LOO without validated search uses the importance ratios of the
-  reference model (\eqn{1 / p(y_i | \theta^{ref})}) and the log likelihood
-  of the projected draws. These are the weights of the \pkg{projpred} LOO
-  without validated search: the Pareto smoothing uses \code{r_eff = 1}, as
-  \pkg{projpred} does. The effective sample sizes and the MCSE use the
-  relative efficiency of the chains. This LOO does not include the
-  selection of the submodel. If the \code{"loo"} criterion is the
-  validated elpd, \code{as_brmsfit} does not give the Pareto k warnings of
-  this LOO. Its Pareto k values (used by \code{loo_predict} and the
-  LOO-PIT) are in \code{fit$criteria$loo$psis_object$diagnostics}.
+  \bold{Methods}
 
-  For a \code{brmsfit_projection}, \code{loo} returns the stored LOO
-  object. \code{loo_predict}, \code{loo_epred}, \code{loo_linpred} and the
-  LOO-PIT use the importance ratios of the LOO without validated search,
-  also when the stored LOO is the validated one; these do not include the
-  selection of the submodel. \code{model_weights} with
-  \code{weights = "loo"} uses the stored LOO. \code{update}, \code{waic},
+  \code{loo} returns the stored \code{"loo"} criterion, and
+  \code{model_weights} with \code{weights = "loo"} uses it.
+  \code{loo_predict}, \code{loo_epred}, \code{loo_linpred} and the LOO-PIT
+  use the importance ratios of the LOO without validated search, also
+  when the \code{"loo"} criterion is the validated elpd. The following
+  functions stop with an error, also when the \code{brmsfit_projection}
+  is a further model in the call: \code{update}, \code{waic},
   \code{kfold}, \code{psis}, \code{reloo}, \code{loo_moment_match},
   \code{loo_subsample}, \code{loo_R2}, \code{loo_model_weights},
-  \code{bridge_sampler}, \code{post_prob}, \code{bayes_factor} and the
-  other \code{model_weights} methods stop with an error, also when the
-  \code{brmsfit_projection} is a further model in the call. The validated
-  elpd object does not work in \code{\link[loo:loo_compare]{loo_compare}}
-  together with a subsampled LOO (\code{"loo_subsample"} criterion) and
-  not in \code{\link[loo:loo_model_weights]{loo::loo_model_weights}}.
+  \code{bridge_sampler}, \code{post_prob}, \code{bayes_factor}, and
+  \code{model_weights} with other \code{weights}.
 
-  Supported families: \code{gaussian}, \code{bernoulli}, \code{binomial},
-  \code{poisson}, \code{categorical} and \code{cumulative} with the
-  traditional or augmented-data projection; \code{gaussian},
-  \code{bernoulli}, \code{binomial}, \code{poisson}, \code{cumulative},
-  \code{negbinomial}, \code{weibull} and \code{lognormal} with the latent
-  projection. Addition terms: \code{trials} and \code{weights}, and
-  \code{cens} and \code{trunc} with the latent projection (the
-  traditional projection of \pkg{projpred} ignores the censoring and the
-  truncation). With \code{cens} and \code{trunc}, \code{log_lik} and the
-  LOO without validated search use the censoring and the truncation, and
-  \code{posterior_epred} and \code{posterior_predict} use the truncation,
-  as for other \code{brmsfit} objects. With \code{cens}, the validated
-  elpd of a \code{vsel} object is stored only if the response-scale log
-  likelihood of the latent projection uses the censoring (it has the
-  attribute \code{cens_var}, see
-  \code{\link[projpred:extend_family]{projpred::extend_family}}) and
-  there is no interval censoring. With \code{trunc}, it is stored only if
-  the response-scale log likelihood uses the truncation: it has the
-  attribute \code{trunc_bounds}, which \pkg{brms} (not \pkg{projpred})
-  defines. Only the presence of the attribute counts. Versions of
-  \pkg{brms} that define the response-scale functions define them, with
-  this attribute, only if the bounds are the same for all observations.
-  With a custom \code{cvrefbuilder}, the reference models of the folds
-  must use the same response-scale functions.
-  Not supported: multivariate models, other families, other addition
-  terms, \code{cumulative}
-  thresholds other than \code{"flexible"}, clustered projected
-  draws, and \code{te}, \code{ti}, Gaussian-process, \code{mo}, \code{me},
-  \code{mi} and \code{cs} terms. The submodel uses the default priors and
-  formula settings of \pkg{brms}.
+  \bold{Supported models}
 
-  The latent projection projects the linear predictor of the reference
-  model onto a Gaussian submodel on the latent scale. It does not minimize
-  the Kullback-Leibler divergence of the predictive distributions on the
-  response scale. The \pkg{brms} submodel has the family of the reference
-  model and the projected regression coefficients and group-level
-  parameters. The other parameters come from the projected dispersion
-  \code{dis} or from the reference draws, as in the response-scale
-  functions of the latent projection:
   \itemize{
-  \item \code{cumulative}: each threshold is the threshold of the
-  reference draw minus the projected intercept.
+  \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
+  \code{poisson}, \code{categorical} and \code{cumulative}, with the
+  traditional or augmented-data projection.
+  \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
+  \code{poisson}, \code{cumulative}, \code{negbinomial}, \code{weibull}
+  and \code{lognormal}, with the latent projection.
+  \item Addition terms \code{trials} and \code{weights}.
+  \item Addition terms \code{cens} and \code{trunc}, with the latent
+  projection only.
+  \item Smooth terms \code{s} and \code{t2}.
+  }
+  \code{as_brmsfit} stops with an error for multivariate models,
+  \code{cumulative} thresholds other than \code{"flexible"}, projected
+  draws from clustering (\code{nclusters}), and \code{te}, \code{ti},
+  Gaussian-process, \code{mo}, \code{me}, \code{mi} and \code{cs} terms.
+
+  \bold{Latent projection}
+
+  The submodel has the family of the reference model. Its regression
+  coefficients and group-level parameters are the projected ones. The
+  other parameters are:
+  \itemize{
+  \item \code{gaussian} and \code{lognormal} (identity link only):
+  \code{sigma} is the projected dispersion \code{dis}. For this, pass the
+  \code{sigma} draws of the reference model as argument \code{dis} of
+  \code{\link[projpred:get_refmodel]{get_refmodel}}. The \code{vsel}
+  method with \code{latent = TRUE} does this itself after a search with
+  the traditional projection.
   \item \code{negbinomial} and \code{weibull}: \code{shape} is the
   \code{shape} of the reference draw.
-  \item \code{gaussian} and \code{lognormal} (identity link only):
-  \code{sigma} is the projected \code{dis}. For this, give the
-  \code{sigma} draws of the reference model as argument \code{dis} of
-  \code{\link[projpred:get_refmodel]{projpred::get_refmodel}}. The
-  \code{vsel} method with \code{latent = TRUE} after a search with the
-  traditional projection does this.
+  \item \code{cumulative}: each threshold is the threshold of the
+  reference draw minus the projected intercept.
   }
-  For a latent \code{vsel} object, the validated elpd is the elpd on the
-  response scale. If \pkg{projpred} has no response-scale log likelihood
-  for the family (see the argument \code{latent_ll_oscale} of
-  \code{\link[projpred:extend_family]{projpred::extend_family}}), the
-  stored LOO is the LOO without validated search. \code{latent = FALSE}
-  is possible only for the families with a traditional or augmented-data
-  projection.
 
   If \code{latent} of the \code{vsel} method differs from the projection
-  approach of the search, the method calls
-  \code{\link[projpred:get_refmodel]{projpred::get_refmodel}} with
-  \code{latent} and the default values of the other arguments. Then it
-  projects onto the first \code{nterms} terms of the predictor ranking
-  (or onto \code{predictor_terms}). The stored LOO is then the LOO without
-  validated search, because the validated elpd of \code{x} is the elpd of
-  the other projection approach. For other arguments of
-  \code{get_refmodel}, call \code{get_refmodel} and
-  \code{\link[projpred:project]{projpred::project}} and use the
-  \code{projection} method.
-
-  Smooth terms (\code{s} and \code{t2}) need a \pkg{projpred} version
-  that gives the projected draws of smooth terms in the basis of
-  \pkg{brms}. The submodel uses the stored bases of the reference model
-  fit. The SDs of the smooth terms (\code{sds_*}) are point estimates
-  from the smoothing parameters of each projected draw (see
-  \code{\link[projpred:as.matrix.projection]{as.matrix}} of
-  \pkg{projpred}); they can be \code{NA}, for example if the submodel
-  reproduces the reference model exactly. Then \code{summary} shows
-  \code{NA} for these SDs; the predictions do not use them. A smooth term
-  that overlaps another one (for example \code{t2(x, z)} next to
-  \code{s(x)}) is not supported. User-specified \code{knots} are not
-  supported, because \pkg{projpred} fits the submodels with the default
-  knots.
+  approach of the search, \code{as_brmsfit} makes a new reference model
+  with \code{get_refmodel} and projects onto the first \code{nterms}
+  terms of the predictor ranking. The result then stores only the LOO
+  without validated search, because the validated elpd of \code{x}
+  belongs to the other projection approach.
 }
 \examples{
 \dontrun{
