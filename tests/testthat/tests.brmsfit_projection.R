@@ -3,6 +3,7 @@ context("Tests for as_brmsfit() of projpred objects")
 skip_on_cran()
 skip_if_not_installed("projpred", "3.0.0")
 
+SM <- suppressMessages
 SW <- suppressWarnings
 
 # Reference model fit without Stan: an empty brmsfit with draws from the
@@ -81,16 +82,6 @@ summary_elpd <- function(vs, k, col = "elpd") {
 # rows 'keep' of the output of a projpred prediction function
 sub_rows <- function(p, keep) {
   unname(unclass(p)[keep, , drop = FALSE])
-}
-
-# all messages of an expression
-get_messages <- function(expr) {
-  msgs <- character(0)
-  withCallingHandlers(expr, message = function(m) {
-    msgs <<- c(msgs, conditionMessage(m))
-    invokeRestart("muffleMessage")
-  })
-  msgs
 }
 
 # class of the LOO object without validated search
@@ -275,7 +266,7 @@ test_that("as_brmsfit() gives all chains the same number of draws", {
   # too few draws in a chain: one chain
   prj <- projpred::project(fit_gauss, predictor_terms = "x1", ndraws = 3,
                            seed = 7)
-  msgs <- get_messages(fit_prj <- SW(as_brmsfit(prj)))
+  msgs <- capture_messages(fit_prj <- SW(as_brmsfit(prj)))
   expect_true(any(grepl("fewer than 2 projected draws", msgs)))
   expect_equal(nchains(fit_prj), 1)
   expect_equal(ndraws(fit_prj), 3)
@@ -309,9 +300,9 @@ test_that("as_brmsfit() refuses unsupported projections", {
   prj_fam$refmodel$fit$formula$family <- student()
   expect_error(as_brmsfit(prj_fam), "Family 'student' is not supported.",
                fixed = TRUE)
-  prj_lat <- SW(suppressMessages(projpred::project(
-    fit_bern, latent = TRUE, predictor_terms = "x1", ndraws = 100, seed = 10
-  )))
+  prj_lat <- SW(SM(projpred::project(fit_bern, latent = TRUE,
+                                     predictor_terms = "x1", ndraws = 100,
+                                     seed = 10)))
   prj_lat$refmodel$fit$formula$family <- student()
   expect_error(
     as_brmsfit(prj_lat),
@@ -414,15 +405,14 @@ test_that("as_brmsfit() gives the LOO warnings only for the stored LOO", {
   pk <- "Pareto k diagnostic values are too high \\(test\\)"
   prj <- projpred::project(fit_gauss, predictor_terms = "x1", ndraws = 100,
                            seed = 22)
-  expect_warning(suppressMessages(as_brmsfit(prj)), pk)
+  expect_warning(SM(as_brmsfit(prj)), pk)
   # the 'loo' criterion is the validated elpd: no warning
-  expect_no_warning(suppressMessages(as_brmsfit(vs_val, nterms = 2,
-                                                ndraws = 100)))
+  expect_no_warning(SM(as_brmsfit(vs_val, nterms = 2, ndraws = 100)))
   # without validated search (the second term alone is not the first term
   # of the ranking): the warning
   expect_warning(
-    suppressMessages(as_brmsfit(vs_val, ndraws = 100,
-                                predictor_terms = vs_val$predictor_ranking[2])),
+    SM(as_brmsfit(vs_val, ndraws = 100,
+                  predictor_terms = vs_val$predictor_ranking[2])),
     pk
   )
   # K-fold: the 'loo' criterion stays the LOO without validated search
@@ -430,7 +420,7 @@ test_that("as_brmsfit() gives the LOO warnings only for the stored LOO", {
   vs_kf$cv_method <- "kfold"
   vs_kf$K <- 4
   fit_kf <- expect_warning(
-    suppressMessages(as_brmsfit(vs_kf, nterms = 2, ndraws = 100)), pk
+    SM(as_brmsfit(vs_kf, nterms = 2, ndraws = 100)), pk
   )
   expect_s3_class(fit_kf$criteria$kfold, "kfold")
   # other warnings are not held
@@ -438,8 +428,7 @@ test_that("as_brmsfit() gives the LOO warnings only for the stored LOO", {
     warning("other test warning")
     loo_orig(...)
   })
-  expect_warning(suppressMessages(as_brmsfit(vs_val, nterms = 2,
-                                             ndraws = 100)),
+  expect_warning(SM(as_brmsfit(vs_val, nterms = 2, ndraws = 100)),
                  "other test warning")
 })
 
@@ -485,8 +474,8 @@ test_that("as_brmsfit() of a K-fold vsel stores 'kfold'", {
   vs_kf <- SW(projpred::cv_varsel(fit_gauss, cv_method = "kfold",
                                   cvfits = cvfits, nterms_max = 2, seed = 5,
                                   verbose = FALSE))
-  msgs <- get_messages(fit_kf <- SW(as_brmsfit(vs_kf, nterms = 2,
-                                               ndraws = 100)))
+  msgs <- capture_messages(fit_kf <- SW(as_brmsfit(vs_kf, nterms = 2,
+                                                   ndraws = 100)))
   expect_true(any(grepl("validated elpd is the 'kfold' criterion", msgs)))
   expect_false(any(grepl("folds", msgs)))
   kf <- fit_kf$criteria$kfold
@@ -507,7 +496,7 @@ test_that("as_brmsfit() of a K-fold vsel stores 'kfold'", {
   vs_kf2 <- vs_kf
   vs_kf2$refmodel$fit$criteria$kfold <-
     structure(list(), folds = folds, class = c("kfold", "loo"))
-  msgs <- get_messages(SW(as_brmsfit(vs_kf2, nterms = 2, ndraws = 100)))
+  msgs <- capture_messages(SW(as_brmsfit(vs_kf2, nterms = 2, ndraws = 100)))
   expect_false(any(grepl("folds", msgs)))
   vs_kf2$refmodel$fit$criteria$kfold <-
     structure(list(), folds = rev(folds), class = c("kfold", "loo"))
@@ -529,6 +518,21 @@ test_that("brmsfit_projection objects refuse invalid methods", {
   expect_error(loo_subsample(fit_prj), msg)
   expect_error(loo_R2(fit_prj), msg)
   expect_error(loo_model_weights(fit_prj), msg)
+  expect_error(loo(fit_prj, moment_match = TRUE), msg)
+  expect_error(loo(fit_prj, newdata = dat), msg)
+  expect_error(loo(fit_prj, fit_gauss), "takes one model")
+  expect_error(add_criterion(fit_prj, "waic"), msg)
+  expect_error(add_criterion(fit_prj, "loo", overwrite = TRUE), msg)
+  expect_identical(add_criterion(fit_prj, "loo"), fit_prj)
+  fit_r2 <- add_criterion(fit_prj, "bayes_R2")
+  expect_equal(dim(fit_r2$criteria$bayes_R2), c(ndraws(fit_prj), 1))
+})
+
+test_that("model_weights() uses only the stored LOO of a brmsfit_projection", {
+  prj <- projpred::project(fit_gauss, predictor_terms = c("x1", "x2"),
+                           ndraws = 100, seed = 12)
+  fit_prj <- SW(as_brmsfit(prj))
+  msg <- "is not available for a 'brmsfit_projection'"
   # model_weights() with weights = "loo" uses the stored LOO
   looic <- c(fit_prj$criteria$loo$estimates["looic", "Estimate"],
              SW(loo(fit_gauss))$estimates["looic", "Estimate"])
@@ -550,22 +554,32 @@ test_that("brmsfit_projection objects refuse invalid methods", {
   expect_error(model_weights(fit_prj, fit_gauss, weights = "waic"), msg)
   expect_error(SW(model_weights(fit_gauss, fit_prj)), msg)
   expect_error(SW(model_weights(fit_gauss, fit_prj, weights = "waic")), msg)
+  expect_error(model_weights(fit_prj, fit_gauss, weights = "bma"), msg)
+})
+
+test_that("brmsfit_projection objects refuse bridge sampling", {
+  prj <- projpred::project(fit_gauss, predictor_terms = c("x1", "x2"),
+                           ndraws = 100, seed = 12)
+  fit_prj <- SW(as_brmsfit(prj))
+  msg <- "is not available for a 'brmsfit_projection'"
   # no marginal likelihood for projected draws
   msg_bs <- "Bridge sampling .* is not available"
   expect_error(bridge_sampler(fit_prj), msg_bs)
   expect_error(post_prob(fit_prj, fit_gauss), msg_bs)
   expect_error(bayes_factor(fit_prj, fit_gauss), msg_bs)
-  expect_error(model_weights(fit_prj, fit_gauss, weights = "bma"), msg)
   expect_error(add_criterion(fit_prj, "marglik"), msg)
   # a stored marglik criterion avoids the bridge sampling of the first model
   fit_gm <- fit_gauss
   fit_gm$criteria$marglik <- structure(list(logml = -100), class = "bridge")
   expect_error(post_prob(fit_gm, fit_prj), msg_bs)
-  expect_error(loo(fit_prj, moment_match = TRUE), msg)
-  expect_error(loo(fit_prj, newdata = dat), msg)
-  expect_error(loo(fit_prj, fit_gauss), "takes one model")
-  # also when the brmsfit_projection is a further model in the call; loo()
-  # uses the stored LOO and stops only if it must compute the LOO
+})
+
+test_that("a brmsfit_projection is refused as a further model", {
+  prj <- projpred::project(fit_gauss, predictor_terms = c("x1", "x2"),
+                           ndraws = 100, seed = 12)
+  fit_prj <- SW(as_brmsfit(prj))
+  # loo() of a further model uses the stored LOO and stops only if it
+  # must compute the LOO
   lo2 <- SW(loo(fit_gauss, fit_prj))
   expect_equal(lo2$loos[[2]]$pointwise, fit_prj$criteria$loo$pointwise)
   fit_prj0 <- SW(as_brmsfit(prj, loo = FALSE))
@@ -577,16 +591,11 @@ test_that("brmsfit_projection objects refuse invalid methods", {
   expect_error(SW(kfold(fit_gk, fit_prj)), "kfold\\(\\) of a further model")
   expect_error(SW(loo_subsample(fit_gauss, fit_prj0, observations = 20)),
                "loo_subsample\\(\\) of a further model")
-  expect_error(add_criterion(fit_prj, "waic"), msg)
-  expect_error(add_criterion(fit_prj, "loo", overwrite = TRUE), msg)
-  expect_identical(add_criterion(fit_prj, "loo"), fit_prj)
-  fit_r2 <- add_criterion(fit_prj, "bayes_R2")
-  expect_equal(dim(fit_r2$criteria$bayes_R2), c(ndraws(fit_prj), 1))
 })
 
 # latent projection with 100 projected draws
 project_latent <- function(fit, terms, seed, ...) {
-  SW(suppressMessages(projpred::project(
+  SW(SM(projpred::project(
     fit, latent = TRUE, predictor_terms = terms, ndraws = 100, seed = seed,
     ...
   )))
@@ -595,7 +604,7 @@ project_latent <- function(fit, terms, seed, ...) {
 # If projpred has a response-scale log likelihood for the latent projection
 # (from brms versions that define it), it equals log_lik() of the result.
 expect_lpd_oscale <- function(fit_prj, prj) {
-  lpd <- suppressMessages(projpred::proj_linpred(
+  lpd <- SM(projpred::proj_linpred(
     prj, transform = TRUE, integrated = FALSE
   )$lpd)
   if (all(is.na(lpd))) {
@@ -607,7 +616,7 @@ expect_lpd_oscale <- function(fit_prj, prj) {
 
 fit_pois <- ref_fit_glm(cnt ~ x1 + x2 + offset(log(expo)), dat, poisson())
 
-test_that("as_brmsfit() converts latent projections with projpred's response scale", {
+test_that("as_brmsfit() converts latent projections of projpred's families", {
   # projpred has the response-scale functions of these families, so the
   # predictions and the log likelihood of the result are those of projpred
   prj <- project_latent(fit_pois, "x1", seed = 13)
@@ -684,7 +693,7 @@ test_that("as_brmsfit() converts latent projections of other families", {
     ids_ref <- fit_prj$projpred$draw_ids_ref
     expect_equal(as.vector(as.matrix(fit_prj, variable = "shape")),
                  as.vector(as.matrix(fit, variable = "shape"))[ids_ref])
-    pl <- suppressMessages(projpred::proj_linpred(prj, transform = FALSE))
+    pl <- SM(projpred::proj_linpred(prj, transform = FALSE))
     expect_equal(unname(posterior_linpred(fit_prj)), sub_rows(pl$pred, keep))
     expect_lpd_oscale(fit_prj, prj)
   }
@@ -722,7 +731,7 @@ test_that("as_brmsfit() converts latent projections of other families", {
   }
 })
 
-vs_lat <- SW(suppressMessages(projpred::cv_varsel(
+vs_lat <- SW(SM(projpred::cv_varsel(
   fit_pois, latent = TRUE, validate_search = TRUE, nterms_max = 2, seed = 5,
   verbose = FALSE
 )))
@@ -736,12 +745,11 @@ test_that("as_brmsfit() of a latent vsel stores the response-scale LOO", {
   expect_equal(lo$estimates["elpd_loo", "Estimate"], summary_elpd(vs_lat, 1))
 
   # subsampled LOO: the elpd and its approximation on the response scale
-  vs_ss <- SW(suppressMessages(projpred::cv_varsel(
+  vs_ss <- SW(SM(projpred::cv_varsel(
     fit_pois, latent = TRUE, validate_search = TRUE, nterms_max = 1,
     nloo = 15, seed = 5, verbose = FALSE
   )))
-  fit_ss <- SW(suppressMessages(as_brmsfit(vs_ss, nterms = 1,
-                                           ndraws = 100)))
+  fit_ss <- SW(SM(as_brmsfit(vs_ss, nterms = 1, ndraws = 100)))
   ss <- fit_ss$criteria$loo_subsample
   expect_s3_class(ss, "psis_loo_ss")
   idx <- sort(vs_ss$loo_inds)
@@ -750,6 +758,23 @@ test_that("as_brmsfit() of a latent vsel stores the response-scale LOO", {
   expect_equal(unname(ss$pointwise[, "elpd_loo_approx"]),
                vs_ss$summaries_fast$sub[[2]]$oscale$lppd[idx])
 
+  # cumulative: response scale from the latent_ilink function of brms
+  fit_cum <- ref_fit_draws(
+    yo ~ x1 + x2, dat, cumulative(),
+    cf = c(b_x1 = 1, b_x2 = 0, `b_Intercept[1]` = -0.5,
+           `b_Intercept[2]` = 0.5)
+  )
+  vs_cum <- SW(SM(projpred::cv_varsel(
+    fit_cum, latent = TRUE, validate_search = TRUE, nterms_max = 1,
+    seed = 5, verbose = FALSE
+  )))
+  fit_vcum <- SW(as_brmsfit(vs_cum, nterms = 1, ndraws = 100))
+  expect_s3_class(loo(fit_vcum), "projpred_loo")
+  expect_equal(unname(loo(fit_vcum)$pointwise[, "elpd_loo"]),
+               vs_cum$summaries$sub[[2]]$oscale$lppd)
+})
+
+test_that("as_brmsfit() of a latent K-fold vsel stores the validated elpd", {
   # K-fold CV
   K <- 4
   folds <- rep(seq_len(K), length.out = n)
@@ -758,29 +783,13 @@ test_that("as_brmsfit() of a latent vsel stores the response-scale LOO", {
                 poisson(), seed = k + 10)
   })
   attr(cvfits, "folds") <- folds
-  vs_kf <- SW(suppressMessages(projpred::cv_varsel(
+  vs_kf <- SW(SM(projpred::cv_varsel(
     fit_pois, latent = TRUE, cv_method = "kfold", cvfits = cvfits,
     nterms_max = 1, seed = 5, verbose = FALSE
   )))
-  fit_kf <- SW(suppressMessages(as_brmsfit(vs_kf, nterms = 1,
-                                           ndraws = 100)))
+  fit_kf <- SW(SM(as_brmsfit(vs_kf, nterms = 1, ndraws = 100)))
   expect_equal(unname(fit_kf$criteria$kfold$pointwise[, "elpd_kfold"]),
                vs_kf$summaries$sub[[2]]$oscale$lppd)
-
-  # cumulative: response scale from the latent_ilink function of brms
-  fit_cum <- ref_fit_draws(
-    yo ~ x1 + x2, dat, cumulative(),
-    cf = c(b_x1 = 1, b_x2 = 0, `b_Intercept[1]` = -0.5,
-           `b_Intercept[2]` = 0.5)
-  )
-  vs_cum <- SW(suppressMessages(projpred::cv_varsel(
-    fit_cum, latent = TRUE, validate_search = TRUE, nterms_max = 1,
-    seed = 5, verbose = FALSE
-  )))
-  fit_vcum <- SW(as_brmsfit(vs_cum, nterms = 1, ndraws = 100))
-  expect_s3_class(loo(fit_vcum), "projpred_loo")
-  expect_equal(unname(loo(fit_vcum)$pointwise[, "elpd_loo"]),
-               vs_cum$summaries$sub[[2]]$oscale$lppd)
 
   # no response-scale log likelihood: the LOO without validated search
   fit_nb_k <- function(data, seed) {
@@ -793,7 +802,7 @@ test_that("as_brmsfit() of a latent vsel stores the response-scale LOO", {
     fit_nb_k(dat[folds != k, ], seed = k + 10)
   })
   attr(cvfits_nb, "folds") <- folds
-  vs_nb <- SW(suppressMessages(projpred::cv_varsel(
+  vs_nb <- SW(SM(projpred::cv_varsel(
     fit_nb, latent = TRUE, cv_method = "kfold", cvfits = cvfits_nb,
     nterms_max = 1, seed = 5, verbose = FALSE
   )))
@@ -806,15 +815,14 @@ test_that("as_brmsfit() of a latent vsel stores the response-scale LOO", {
     )
     expect_null(fit_vnb$criteria$kfold)
   } else {
-    fit_vnb <- SW(suppressMessages(as_brmsfit(vs_nb, nterms = 1,
-                                              ndraws = 100)))
+    fit_vnb <- SW(SM(as_brmsfit(vs_nb, nterms = 1, ndraws = 100)))
     expect_equal(unname(fit_vnb$criteria$kfold$pointwise[, "elpd_kfold"]),
                  lppd_nb)
   }
   expect_s3_class(fit_vnb$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
 })
 
-test_that("as_brmsfit() refuses cumulative models without flexible thresholds", {
+test_that("as_brmsfit() refuses non-flexible cumulative thresholds", {
   # The guard checks the family of the reference model fit, so a gaussian
   # projection with a cumulative fit is enough (it is not a real projection).
   fit_eq <- SW(brm(yo ~ x1, data = dat,
@@ -828,11 +836,12 @@ test_that("as_brmsfit() refuses cumulative models without flexible thresholds", 
 
 test_that("as_brmsfit() of a vsel can use the other projection approach", {
   # latent search, traditional projection onto the submodel
-  msgs <- get_messages(fit_trad <- SW(as_brmsfit(
+  msgs <- capture_messages(fit_trad <- SW(as_brmsfit(
     vs_lat, nterms = 1, ndraws = 100, latent = FALSE, seed = 18
   )))
   expect_true(any(grepl(
-    "the search used the latent projection, but the submodel uses the traditional",
+    paste("the search used the latent projection, but the submodel",
+          "uses the traditional"),
     msgs, fixed = TRUE
   )))
   expect_s3_class(fit_trad$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
@@ -849,11 +858,12 @@ test_that("as_brmsfit() of a vsel can use the other projection approach", {
   # traditional search, latent projection onto the submodel
   vs_trad <- SW(projpred::varsel(fit_pois, nterms_max = 2, seed = 5,
                                  verbose = FALSE))
-  msgs <- get_messages(fit_lat <- SW(as_brmsfit(
+  msgs <- capture_messages(fit_lat <- SW(as_brmsfit(
     vs_trad, nterms = 1, ndraws = 100, latent = TRUE, seed = 19
   )))
   expect_true(any(grepl(
-    "the search used the traditional projection, but the submodel uses the latent",
+    paste("the search used the traditional projection, but the submodel",
+          "uses the latent"),
     msgs, fixed = TRUE
   )))
   prj_lat <- project_latent(fit_pois, vs_trad$predictor_ranking[1],
@@ -861,20 +871,10 @@ test_that("as_brmsfit() of a vsel can use the other projection approach", {
   expect_equal(as_draws_matrix(fit_lat),
                as_draws_matrix(SW(as_brmsfit(prj_lat))))
 
-  # the default size is the suggested size; size 0 is the intercept model
-  sgg <- projpred::suggest_size(vs_lat)
-  fit_sgg <- SW(suppressMessages(as_brmsfit(vs_lat, ndraws = 100,
-                                            latent = FALSE)))
-  expect_equal(fit_sgg$projpred$predictor_terms,
-               head(vs_lat$predictor_ranking, sgg))
-  fit_0 <- SW(suppressMessages(as_brmsfit(vs_lat, nterms = 0, ndraws = 100,
-                                          latent = FALSE)))
-  expect_equal(variables(fit_0), "b_Intercept")
-
   # gaussian: the latent projection gets the 'sigma' draws as 'dis'
   vs_g <- SW(projpred::varsel(fit_gauss, nterms_max = 2, seed = 5,
                               verbose = FALSE))
-  fit_glat <- SW(suppressMessages(as_brmsfit(
+  fit_glat <- SW(SM(as_brmsfit(
     vs_g, nterms = 1, ndraws = 100, latent = TRUE, seed = 20
   )))
   prj_glat <- project_latent(
@@ -883,6 +883,16 @@ test_that("as_brmsfit() of a vsel can use the other projection approach", {
   )
   expect_equal(as_draws_matrix(fit_glat),
                as_draws_matrix(SW(as_brmsfit(prj_glat))))
+})
+
+test_that("as_brmsfit() checks the size and family for the other approach", {
+  # the default size is the suggested size; size 0 is the intercept model
+  sgg <- projpred::suggest_size(vs_lat)
+  fit_sgg <- SW(SM(as_brmsfit(vs_lat, ndraws = 100, latent = FALSE)))
+  expect_equal(fit_sgg$projpred$predictor_terms,
+               head(vs_lat$predictor_ranking, sgg))
+  fit_0 <- SW(SM(as_brmsfit(vs_lat, nterms = 0, ndraws = 100, latent = FALSE)))
+  expect_equal(variables(fit_0), "b_Intercept")
 
   expect_error(as_brmsfit(vs_lat, nterms = 3, latent = FALSE),
                "between 0 and 2")
@@ -938,7 +948,9 @@ test_that("as_brmsfit() supports cens() with the latent projection", {
   )
   expect_equal(unname(log_lik(fit_prj)), ll)
   expect_lpd_oscale(fit_prj, prj)
+})
 
+test_that("as_brmsfit() handles left and interval censoring", {
   # left (-1) and interval (2) censoring
   dat_i <- dat
   dat_i$cc2 <- rep(c(0, 1, -1, 2), length.out = n)
@@ -966,29 +978,34 @@ test_that("as_brmsfit() supports cens() with the latent projection", {
 
   # the validated elpd only if projpred's response-scale log likelihood
   # uses the censoring (attribute 'cens_var') and no interval censoring
+  fit_lc <- ref_fit_draws(ypos | cens(cc) ~ x1 + x2, dat, lognormal(),
+                          cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0),
+                          aux = list(sigma = 0.4))
   ll_cens <- structure(function(...) NULL, cens_var = ~cc)
   vs_fake <- function(fit, ll_fun) {
     list(refmodel = list(fit = fit, family = list(latent_ll_oscale = ll_fun)))
   }
   expect_null(brms:::cens_validated_reason(vs_fake(fit_lc, ll_cens)))
   expect_match(brms:::cens_validated_reason(vs_fake(fit_lc, function(...) 1)),
-               "ignores cens")
+               "ignores the censoring")
   expect_match(brms:::cens_validated_reason(vs_fake(fit_li, ll_cens)),
                "interval censoring")
   expect_null(brms:::cens_validated_reason(vs_fake(fit_pois, NULL)))
+})
 
+test_that("as_brmsfit() refuses cens() with the traditional projection", {
   # the traditional projection ignores the censoring: refused
   fit_gc <- ref_fit_glm(y | cens(cc) ~ x1 + x2, dat, gaussian(),
                         glm_formula = y ~ x1 + x2)
   prj <- SW(projpred::project(fit_gc, predictor_terms = "x1", ndraws = 100,
                               seed = 32))
-  expect_error(as_brmsfit(prj), "cens\\(\\) is supported only with the latent")
+  expect_error(as_brmsfit(prj), "'cens' is supported only with the latent")
   vs_gc <- SW(projpred::varsel(fit_gc, latent = TRUE, nterms_max = 1,
                                dis = as.vector(as.matrix(fit_gc,
                                                          variable = "sigma")),
                                seed = 33, verbose = FALSE))
   expect_error(as_brmsfit(vs_gc, nterms = 1, latent = FALSE),
-               "cens\\(\\) is supported only with the latent")
+               "'cens' is supported only with the latent")
 })
 
 test_that("as_brmsfit() supports trunc() with the latent projection", {
@@ -1014,11 +1031,16 @@ test_that("as_brmsfit() supports trunc() with the latent projection", {
   # the mean of the normal distribution truncated at 0
   expect_equal(unname(posterior_epred(fit_prj)),
                mu + sigma * dnorm(mu / sigma) / pnorm(mu / sigma))
+})
 
+test_that("the validated elpd of a trunc() model needs 'trunc_bounds'", {
+  fit_gt <- ref_fit_glm(ypos | trunc(lb = 0) ~ x1 + x2, dat, gaussian(),
+                        glm_formula = ypos ~ x1 + x2)
+  sigma_ref <- as.vector(as.matrix(fit_gt, variable = "sigma"))
   # The validated elpd only if the response-scale log likelihood has the
   # attribute 'trunc_bounds' (it uses the truncation). K-fold CV, because
   # the latent LOO of projpred needs a response-scale log likelihood.
-  msg_trunc <- "does not show that it uses trunc\\(\\)"
+  msg_trunc <- "does not show that it uses the truncation"
   # brms versions with response-scale functions set the attribute
   has_brms_oscale <- exists("latent_oscale_funs", asNamespace("brms"))
   K <- 4
@@ -1030,7 +1052,7 @@ test_that("as_brmsfit() supports trunc() with the latent projection", {
                   glm_formula = glm_formula)
     })
     attr(cvfits, "folds") <- folds
-    SW(suppressMessages(projpred::cv_varsel(
+    SW(SM(projpred::cv_varsel(
       fit, latent = TRUE, cv_method = "kfold", cvfits = cvfits,
       nterms_max = 1, seed = 41, verbose = FALSE, ...
     )))
@@ -1047,11 +1069,11 @@ test_that("as_brmsfit() supports trunc() with the latent projection", {
     ll_fun <- vs$refmodel$family$latent_ll_oscale
     expect_equal(!is.null(attr(ll_fun, "trunc_bounds")), has_brms_oscale)
     if (has_brms_oscale) {
-      fit_v <- SW(suppressMessages(as_brmsfit(vs, nterms = 1, ndraws = 100)))
+      fit_v <- SW(SM(as_brmsfit(vs, nterms = 1, ndraws = 100)))
       expect_equal(unname(fit_v$criteria$kfold$pointwise[, "elpd_kfold"]),
                    lppd)
       # the response-scale log likelihood of brms uses the truncation
-      prj_v <- SW(suppressMessages(projpred::project(
+      prj_v <- SW(SM(projpred::project(
         vs$refmodel, predictor_terms = "x1", ndraws = 100, seed = 43
       )))
       expect_lpd_oscale(SW(as_brmsfit(prj_v, loo = FALSE)), prj_v)
@@ -1076,18 +1098,22 @@ test_that("as_brmsfit() supports trunc() with the latent projection", {
   expect_match(brms:::trunc_validated_reason(vs_fake(fit_gt, NULL)),
                msg_trunc)
   expect_null(brms:::trunc_validated_reason(vs_fake(fit_pois, NULL)))
+  expect_error(as_brmsfit(vs_gt, nterms = 1, latent = FALSE),
+               "'trunc' is supported only with the latent")
+})
 
+test_that("as_brmsfit() refuses trunc() with the traditional projection", {
+  fit_gt <- ref_fit_glm(ypos | trunc(lb = 0) ~ x1 + x2, dat, gaussian(),
+                        glm_formula = ypos ~ x1 + x2)
   # the traditional projection ignores the truncation: refused
   prj_tr <- SW(projpred::project(fit_gt, predictor_terms = "x1",
                                  ndraws = 100, seed = 42))
   expect_error(as_brmsfit(prj_tr),
-               "trunc\\(\\) is supported only with the latent")
-  expect_error(as_brmsfit(vs_gt, nterms = 1, latent = FALSE),
-               "trunc\\(\\) is supported only with the latent")
+               "'trunc' is supported only with the latent")
   expect_error(
     brms:::check_projection_ad(bf(ypos | cens(cc) + trunc(lb = 0) ~ x1),
                                latent = FALSE),
-    "cens\\(\\) and trunc\\(\\) are .* the censoring and the truncation"
+    "'cens', 'trunc' are .* the censoring and the truncation"
   )
 })
 
@@ -1146,12 +1172,14 @@ test_that("as_brmsfit() converts projections with smooth and group terms", {
   }
   # (A Bernoulli GAMM projection of these data gives a singular gamm4 fit.)
   cases <- list(
-    gaussian = list(y ~ s(x) + v + x2 + (1 | g), gaussian(), 302),
-    poisson = list(yc ~ s(x) + v + x2 + (1 | g), poisson(), 303)
+    gaussian = list(formula = y ~ s(x) + v + x2 + (1 | g),
+                    family = gaussian(), seed = 302),
+    poisson = list(formula = yc ~ s(x) + v + x2 + (1 | g),
+                   family = poisson(), seed = 303)
   )
   for (fam_nm in names(cases)) {
     cs <- cases[[fam_nm]]
-    fit_sm <- ref_fit_gamm(cs[[1]], cs[[2]], seed = cs[[3]])
+    fit_sm <- ref_fit_gamm(cs$formula, cs$family, seed = cs$seed)
     # GLMM submodel (also with projpred 3.0.0)
     prj_mm <- SW(projpred::project(fit_sm, predictor_terms = c("v", "(1 | g)"),
                                    ndraws = 100, seed = 305))
