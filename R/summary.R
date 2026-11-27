@@ -334,9 +334,10 @@ print.brmssummary <- function(x, digits = 2,
   }
   if (!short) {
     if (identical(x$sampler, "projection")) {
-      approach <- if (length(x$projection_approach)) {
+      approach <- str_if(
+        length(x$projection_approach) > 0L,
         paste0(" (", x$projection_approach, " projection)")
-      }
+      )
       cat(paste0(
         "Draws were projected from the reference model", approach, ".\n",
         "For each parameter, Bulk_ESS and Tail_ESS are effective sample size\n",

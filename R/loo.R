@@ -774,7 +774,9 @@ r_eff_log_lik <- function(x, ...) {
 
 #' @export
 r_eff_log_lik.matrix <- function(x, fit, allow_na = FALSE, ...) {
-  stop_if_projection(fit, "A LOO-based function (loo_R2(), model_weights(), ...)")
+  stop_if_projection(
+    fit, "A LOO-based function (loo_R2(), model_weights(), ...)"
+  )
   if (is.brmsfit_multiple(fit)) {
     # due to stacking of chains from multiple models
     # efficiency computations will likely be incorrect
@@ -787,7 +789,9 @@ r_eff_log_lik.matrix <- function(x, fit, allow_na = FALSE, ...) {
 
 #' @export
 r_eff_log_lik.function <- function(x, fit, draws, allow_na = FALSE, ...) {
-  stop_if_projection(fit, "A LOO-based function (loo_R2(), model_weights(), ...)")
+  stop_if_projection(
+    fit, "A LOO-based function (loo_R2(), model_weights(), ...)"
+  )
   if (is.brmsfit_multiple(fit)) {
     # due to stacking of chains from multiple models
     # efficiency computations will likely be incorrect
