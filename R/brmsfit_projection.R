@@ -683,8 +683,7 @@ projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
     attr(out, "dims") <- c(attr(pareto_k, "ndraws"), length(idx))
     attr(out, "yhash") <- attr(loo_is, "yhash")
     # TODO: replace the loo internals with an exported loo function
-    out <- loo:::loo_subsample_estimation_diff_srs(out)
-    return(loo:::assert_psis_loo_ss(out))
+    return(loo:::loo_subsample_estimation_diff_srs(out))
   }
   pareto_k <- reference_pareto_k(fit_ref, idx)
   pointwise <- cbind(
