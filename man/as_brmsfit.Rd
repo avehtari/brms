@@ -158,11 +158,22 @@ Each projected draw comes from one draw of the reference model
   \item Addition terms \code{cens} and \code{trunc}, with the latent
   projection only.
   \item Smooth terms \code{s} and \code{t2}.
+  \item Monotonic terms \code{mo}, also in interactions, except terms
+  with more than one \code{mo} call and the augmented-data projection.
+  For the projected coefficients \eqn{\beta_1, \ldots, \beta_D} of a
+  term, \code{bsp} is \eqn{\sum_k \beta_k / D} and \code{simo} is
+  \eqn{\beta / \sum_k \beta_k}. If all coefficients are 0, \code{simo}
+  is \eqn{1 / D}. If projpred projects without the monotonicity
+  constraint (\code{options(projpred.mo_monotone = FALSE)}), \code{simo}
+  can be outside the simplex; the predictions are still those of the
+  projection. projpred ignores the argument \code{id} of \code{mo}, so
+  \code{as_brmsfit} stops with an error for submodels with \code{mo}
+  terms that have the same \code{id}.
   }
   \code{as_brmsfit} stops with an error for multivariate models,
   \code{cumulative} thresholds other than \code{"flexible"}, projected
   draws from clustering (\code{nclusters}), and \code{te}, \code{ti},
-  Gaussian-process, \code{mo}, \code{me}, \code{mi} and \code{cs} terms.
+  Gaussian-process, \code{me}, \code{mi} and \code{cs} terms.
 
   \bold{Latent projection}
 

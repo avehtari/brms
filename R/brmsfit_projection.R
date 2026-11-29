@@ -130,11 +130,22 @@
 #'   \item Addition terms \code{cens} and \code{trunc}, with the latent
 #'   projection only.
 #'   \item Smooth terms \code{s} and \code{t2}.
+#'   \item Monotonic terms \code{mo}, also in interactions, except terms
+#'   with more than one \code{mo} call and the augmented-data projection.
+#'   For the projected coefficients \eqn{\beta_1, \ldots, \beta_D} of a
+#'   term, \code{bsp} is \eqn{\sum_k \beta_k / D} and \code{simo} is
+#'   \eqn{\beta / \sum_k \beta_k}. If all coefficients are 0, \code{simo}
+#'   is \eqn{1 / D}. If projpred projects without the monotonicity
+#'   constraint (\code{options(projpred.mo_monotone = FALSE)}), \code{simo}
+#'   can be outside the simplex; the predictions are still those of the
+#'   projection. projpred ignores the argument \code{id} of \code{mo}, so
+#'   \code{as_brmsfit} stops with an error for submodels with \code{mo}
+#'   terms that have the same \code{id}.
 #'   }
 #'   \code{as_brmsfit} stops with an error for multivariate models,
 #'   \code{cumulative} thresholds other than \code{"flexible"}, projected
 #'   draws from clustering (\code{nclusters}), and \code{te}, \code{ti},
-#'   Gaussian-process, \code{mo}, \code{me}, \code{mi} and \code{cs} terms.
+#'   Gaussian-process, \code{me}, \code{mi} and \code{cs} terms.
 #'
 #'   \bold{Latent projection}
 #'
@@ -450,10 +461,20 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
           "'trunc' are not supported: ", collapse_comma(ad_bad), ".")
   }
   pred_terms <- prj$predictor_terms
-  special_regex <- "(^|[^[:alnum:]_.])(te|ti|gp|mo|me|mi|cs)\\("
+  special_regex <- "(^|[^[:alnum:]_.])(te|ti|gp|me|mi|cs)\\("
   if (any(grepl(special_regex, pred_terms))) {
-    stop2("te(), ti(), Gaussian-process, mo(), me(), mi() and cs() terms ",
+    stop2("te(), ti(), Gaussian-process, me(), mi() and cs() terms ",
           "are not supported.")
+  }
+  n_mo <- lengths(regmatches(
+    pred_terms, gregexpr("(^|[^[:alnum:]_.])mo\\(", pred_terms)
+  ))
+  if (any(n_mo > 1L)) {
+    stop2("Terms with more than one mo() call are not supported: ",
+          collapse_comma(pred_terms[n_mo > 1L]), ".")
+  }
+  if (any(n_mo > 0L) && isTRUE(refm$family$for_augdat)) {
+    stop2("mo() terms are not supported with the augmented-data projection.")
   }
   fml_sub <- projection_formula(bform$formula, pred_terms, family$family)
   fit_sub <- brm(
@@ -465,6 +486,7 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   fit_sub <- projection_copy_sm_basis(fit_sub, fit)
   ch <- projection_chains(prj, fit)
   draws <- as.matrix(prj, nm_scheme = "brms")[ch$keep, , drop = FALSE]
+  draws <- projection_mo_draws(draws, fit_sub)
   colnames(draws) <- rename_projection_b(colnames(draws))
   if (latent) {
     draws <- projection_latent_draws(draws, fit, family, ch$ref_ids)
@@ -961,6 +983,17 @@ projection_par_names <- function(fit) {
   if (!is.null(sdata$nthres)) {
     out <- c(out, paste0("b_Intercept[", seq_len(sdata$nthres), "]"))
   }
+  # monotonic terms of 'mu', as in rename_sp()
+  spf <- frame_sp(brmsterms(formula(fit))$dpars$mu, fit$data)
+  if (has_rows(spf)) {
+    out <- c(out, paste0("bsp_", spf$coef))
+    simo_coef <- get_simo_labels(spf)
+    for (i in seq_along(simo_coef)) {
+      out <- c(out, paste0(
+        "simo_", simo_coef[i], "[", seq_len(sdata$Jmo[i]), "]"
+      ))
+    }
+  }
   # smooth terms of 'mu', as in rename_sm()
   smf <- frame_sm(brmsterms(formula(fit))$dpars$mu, fit$data)
   if (has_rows(smf)) {
@@ -1005,6 +1038,112 @@ projection_par_names <- function(fit) {
     NULL
   )
   c(out, aux)
+}
+
+# replace the projected coefficients of the mo() terms by the brms
+# parameters 'bsp_<coef>' and 'simo_<coef>1[k]' of the submodel 'fit_sub'.
+# projpred gives one coefficient per level above the first, named by the
+# level (for example 'b_mo(x)2' for the value 2 of an integer 'x' with
+# minimum 1). With b = sum(beta) / D and simo = beta / sum(beta),
+# b * D * cumsum(simo) equals cumsum(beta).
+# @param draws projected draws with the names of projpred
+projection_mo_draws <- function(draws, fit_sub) {
+  nms <- colnames(draws)
+  # brms removes the whitespace from the names of special terms
+  nms_b <- rm_wsp(sub("^b_", "", nms))
+  is_mo <- grepl("^b_", nms) & grepl("(^|[^[:alnum:]_.])mo\\(", nms_b)
+  spf <- frame_sp(brmsterms(formula(fit_sub))$dpars$mu, fit_sub$data)
+  if (!has_rows(spf)) {
+    if (any(is_mo)) {
+      stop2("The projected draws have coefficients of mo() terms that the ",
+            "brms submodel does not have: ", collapse_comma(nms[is_mo]), ".")
+    }
+    return(draws)
+  }
+  # terms with the same 'id' share a simplex in brms, but not in projpred
+  ids <- na.omit(unlist(spf$ids_mo))
+  if (anyDuplicated(ids)) {
+    stop2("mo() terms with the same 'id' are not supported: ",
+          collapse_comma(unique(ids[duplicated(ids)])), ".")
+  }
+  simo_coef <- get_simo_labels(spf)
+  parts <- lapply(strsplit(nms_b, ":", fixed = TRUE), sort)
+  used <- rep(FALSE, length(nms))
+  out <- vector("list", nrow(spf))
+  outside <- FALSE
+  for (i in seq_rows(spf)) {
+    call <- spf$calls_mo[[i]]
+    if (length(call) != 1L) {
+      stop2("Terms with more than one mo() call are not supported: ",
+            spf$term[i], ".")
+    }
+    # the levels above the first, as in get_mo_values()
+    x <- eval2(get_sp_term(call)$term, fit_sub$data)
+    if (is.ordered(x)) {
+      lvls <- levels(x)[-1]
+    } else {
+      lvls <- min(x) + seq_len(max(x) - min(x))
+    }
+    lvls <- rm_wsp(as.character(lvls))
+    call_ws <- rm_wsp(call)
+    term_parts <- rm_wsp(strsplit(spf$term[i], ":", fixed = TRUE)[[1]])
+    is_call <- term_parts == call_ws
+    # the column of each level, in the order of the levels (projpred gives
+    # no level in the name if there are only two levels)
+    cols <- vapply(lvls, function(l) {
+      p <- term_parts
+      p[is_call] <- paste0(call_ws, l)
+      p_two <- term_parts
+      is_col <- vapply(parts, function(q) {
+        identical(q, sort(p)) ||
+          length(lvls) == 1L && identical(q, sort(p_two))
+      }, logical(1))
+      j <- which(is_mo & is_col)
+      if (length(j) != 1L) {
+        stop2("The projected draws have no coefficient for the value '", l,
+              "' of the mo() term '", spf$term[i], "'. Coefficients of ",
+              "mo() terms: ", collapse_comma(nms[is_mo]), ".")
+      }
+      j
+    }, integer(1))
+    used[cols] <- TRUE
+    D <- length(cols)
+    beta <- draws[, cols, drop = FALSE]
+    if (anyNA(beta)) {
+      stop2("The projected coefficients of the mo() term '", spf$term[i],
+            "' contain NA.")
+    }
+    beta_sum <- rowSums(beta)
+    all_zero <- rowSums(beta != 0) == 0
+    simo <- beta / beta_sum
+    # all coefficients 0: the predictions do not depend on 'simo'
+    simo[all_zero, ] <- 1 / D
+    if (!all(is.finite(simo))) {
+      stop2("The projected coefficients of the mo() term '", spf$term[i],
+            "' sum to zero in a draw, so the term has no brms ",
+            "parametrization.")
+    }
+    outside <- outside || any(simo < 0)
+    colnames(simo) <- paste0(
+      "simo_", simo_coef[spf$Imo[[i]]], "[", seq_len(D), "]"
+    )
+    bsp <- matrix(beta_sum / D, ncol = 1L,
+                  dimnames = list(NULL, paste0("bsp_", spf$coef[i])))
+    out[[i]] <- cbind(bsp, simo)
+  }
+  if (any(is_mo & !used)) {
+    stop2("The projected draws have coefficients of mo() terms that the ",
+          "brms submodel does not have: ",
+          collapse_comma(nms[is_mo & !used]), ".")
+  }
+  if (outside) {
+    message("The projection of a mo() term is not monotonic (projpred ",
+            "projects without the monotonicity constraint with ",
+            "options(projpred.mo_monotone = FALSE)), so 'simo' parameters ",
+            "of the submodel are outside the simplex. The predictions are ",
+            "those of the projection.")
+  }
+  cbind(draws[, !is_mo, drop = FALSE], do.call(cbind, out))
 }
 
 # rename population-level columns from model.matrix() names to brms names

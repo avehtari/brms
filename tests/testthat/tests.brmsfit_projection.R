@@ -806,6 +806,207 @@ test_that("as_brmsfit() converts latent projections of other families", {
   }
 })
 
+# projpred versions without mo() terms give an error for them
+projpred_has_mo <- exists("mo_effects", envir = asNamespace("projpred"))
+
+# Reference model fit without Stan for formulas with mo() terms: the draws of
+# each 'simo' parameter are on the simplex, the other draws are normal with
+# mean 'b' and SD 0.1; 'aux' as in ref_fit_draws()
+ref_fit_mo <- function(formula, data, family, aux = NULL, b = 0.4,
+                       ndraws = 400, nchains = 2, seed = 1) {
+  set.seed(seed)
+  fit <- SW(brm(formula, data = data, family = family, empty = TRUE))
+  par_nms <- setdiff(brms:::projection_par_names(fit), names(aux))
+  draws <- matrix(rnorm(ndraws * length(par_nms), b, 0.1), ndraws,
+                  dimnames = list(NULL, par_nms))
+  simo_grp <- sub("\\[[0-9]+\\]$", "", par_nms)
+  for (g in unique(simo_grp[startsWith(par_nms, "simo_")])) {
+    cols <- which(simo_grp == g)
+    z <- matrix(rgamma(ndraws * length(cols), 5), ndraws)
+    draws[, cols] <- z / rowSums(z)
+  }
+  for (a in names(aux)) {
+    draws <- cbind(draws, exp(rnorm(ndraws, log(aux[[a]]), 0.1)))
+    colnames(draws)[ncol(draws)] <- a
+  }
+  fit$fit <- brms:::stanfit_from_draws(
+    draws, chain = rep(seq_len(nchains), each = ndraws / nchains),
+    model_name = "reference"
+  )
+  fit
+}
+
+set.seed(211)
+dat_mo <- data.frame(
+  x1 = rnorm(n), x2 = rnorm(n),
+  f = factor(sample(c("a", "b", "c"), n, replace = TRUE)),
+  xo = sample(0:3, n, replace = TRUE),
+  fo = factor(sample(c("lo", "mid", "hi"), n, replace = TRUE),
+              levels = c("lo", "mid", "hi"), ordered = TRUE),
+  xb = sample(1:2, n, replace = TRUE),
+  cc = rep(c(0, 0, 1), length.out = n),
+  xo2 = sample(2:5, n, replace = TRUE),
+  fs = factor(sample(c("low", "mid", "very high"), n, replace = TRUE),
+              levels = c("low", "mid", "very high"), ordered = TRUE)
+)
+dat_mo$y <- 1 + 0.3 * dat_mo$xo + 0.5 * dat_mo$x1 + rnorm(n)
+dat_mo$ypos <- exp(0.3 + 0.1 * dat_mo$xo + 0.3 * dat_mo$x1 +
+                     rnorm(n, 0, 0.4))
+nd_mo <- dat_mo[1:7, ]
+nd_mo$x2 <- nd_mo$x2 + 1
+
+test_that("as_brmsfit() converts the projections of mo() terms", {
+  skip_if_not(projpred_has_mo, "projpred without mo() terms")
+  fit_mo <- ref_fit_mo(
+    y ~ mo(xo) + mo(fo) + mo(xb) + x1 + mo(xo):x2 + mo(xo):f, dat_mo,
+    gaussian(), aux = list(sigma = 1)
+  )
+  # all terms but 'x1' (all terms would give the reference model)
+  terms_mo <- c("mo(xo)", "mo(fo)", "mo(xb)", "mo(xo):x2", "mo(xo):f")
+  prj <- SW(projpred::project(fit_mo, predictor_terms = terms_mo,
+                              ndraws = 100, seed = 40))
+  # the monotonic projection gives no message about the simplex
+  expect_no_message(fit_prj <- SW(as_brmsfit(prj)), message = "simplex")
+  expect_setequal(
+    variables(fit_prj),
+    c("b_Intercept", "bsp_moxo", "bsp_mofo", "bsp_moxb", "bsp_moxo:x2",
+      "bsp_moxo:fb", "bsp_moxo:fc", paste0("simo_moxo1[", 1:3, "]"),
+      paste0("simo_mofo1[", 1:2, "]"), "simo_moxb1[1]",
+      paste0("simo_moxo:x21[", 1:3, "]"), paste0("simo_moxo:fb1[", 1:3, "]"),
+      paste0("simo_moxo:fc1[", 1:3, "]"), "sigma")
+  )
+  # the monotonic projection gives 'simo' on the simplex
+  for (g in c("moxo1", "mofo1", "moxb1", "moxo:x21", "moxo:fb1",
+              "moxo:fc1")) {
+    simo <- as.matrix(fit_prj, variable = paste0("^simo_", g, "\\["),
+                      regex = TRUE)
+    expect_true(all(simo >= 0), info = g)
+    expect_equal(unname(rowSums(simo)), rep(1, ndraws(fit_prj)), info = g)
+  }
+  keep <- fit_prj$projpred$draw_ids_prj
+  expect_equal(unname(posterior_epred(fit_prj)),
+               sub_rows(projpred::proj_epred(prj), keep))
+  expect_equal(
+    unname(log_lik(fit_prj)),
+    sub_rows(projpred::proj_linpred(prj, integrated = FALSE)$lpd, keep)
+  )
+  expect_equal(unname(posterior_epred(fit_prj, newdata = nd_mo)),
+               sub_rows(projpred::proj_epred(prj, newdata = nd_mo), keep))
+
+  # without the monotonicity constraint: 'simo' can be outside the simplex,
+  # and the predictions are still those of the projection
+  opts <- options(projpred.mo_monotone = FALSE)
+  on.exit(options(opts), add = TRUE)
+  prj_u <- SW(projpred::project(fit_mo, predictor_terms = terms_mo,
+                                ndraws = 100, seed = 40))
+  expect_message(fit_u <- SW(as_brmsfit(prj_u)), "outside the simplex")
+  simo_u <- as.matrix(fit_u, variable = "^simo_", regex = TRUE)
+  expect_true(any(simo_u < 0))
+  keep <- fit_u$projpred$draw_ids_prj
+  expect_equal(unname(posterior_epred(fit_u, newdata = nd_mo)),
+               sub_rows(projpred::proj_epred(prj_u, newdata = nd_mo), keep))
+
+  # unsupported mo() terms
+  prj_mm <- prj
+  prj_mm$predictor_terms <- c("x1", "mo(xo):mo(fo)")
+  expect_error(as_brmsfit(prj_mm), "more than one mo() call", fixed = TRUE)
+  prj_ad <- prj
+  prj_ad$refmodel$family$for_augdat <- TRUE
+  expect_error(as_brmsfit(prj_ad), "augmented-data projection",
+               fixed = TRUE)
+})
+
+test_that("as_brmsfit() matches the mo() coefficients by their levels", {
+  skip_if_not(projpred_has_mo, "projpred without mo() terms")
+  # 'xo2' starts at 2, 'xo' is a prefix of 'xo2', an interaction has
+  # 'mo(xo)' in the second place, 'fs' has a level with a space, and two
+  # terms have spaces in their names
+  fml <- y ~ mo(xo2, id = "a") + x1 + x2 + x2:mo(xo) + mo(xo) + mo(fs) +
+    mo(xo):I(x2 * 2)
+  fit_mo <- ref_fit_mo(fml, dat_mo, gaussian(), aux = list(sigma = 1),
+                       b = 0.2)
+  terms_mo <- setdiff(labels(terms(fml)), "x1")
+  prj <- SW(projpred::project(fit_mo, predictor_terms = terms_mo,
+                              ndraws = 100, seed = 42))
+  fit_prj <- SW(as_brmsfit(prj))
+  keep <- fit_prj$projpred$draw_ids_prj
+  expect_equal(unname(posterior_epred(fit_prj, newdata = nd_mo)),
+               sub_rows(projpred::proj_epred(prj, newdata = nd_mo), keep))
+  # the same parameters as projpred's mo_effects() (which keeps the order of
+  # the projpred term 'x2:mo(xo)'; brms puts the mo() call first)
+  me <- unclass(projpred::mo_effects(prj))
+  me <- me[keep, colnames(me) != ".log_weight", drop = FALSE]
+  colnames(me) <- sub("x2:moxo", "moxo:x2", colnames(me), fixed = TRUE)
+  expect_true("x2:mo(xo)" %in% prj$predictor_terms)
+  sp_nms <- grep("^(bsp|simo)_", variables(fit_prj), value = TRUE)
+  expect_setequal(sp_nms, colnames(me))
+  m_sp <- as.matrix(fit_prj, variable = colnames(me))
+  expect_equal(dim(m_sp), dim(me))
+  # mo_effects() gives NA for the simplex of zero coefficients, as_brmsfit()
+  # the uniform simplex
+  na <- is.na(as.vector(me))
+  expect_equal(as.vector(m_sp)[!na], as.vector(me)[!na])
+  expect_true(all(is.finite(m_sp)))
+
+  # terms with the same 'id' share a simplex in brms, but not in projpred
+  fit_id <- ref_fit_mo(y ~ mo(xo, id = "b") + mo(xo2, id = "b") + x1,
+                       dat_mo, gaussian(), aux = list(sigma = 1))
+  prj_id <- SW(projpred::project(
+    fit_id, predictor_terms = c('mo(xo, id = "b")', 'mo(xo2, id = "b")'),
+    ndraws = 100, seed = 43
+  ))
+  expect_error(as_brmsfit(prj_id), "the same 'id' are not supported")
+})
+
+test_that("projection_mo_draws() handles zero and non-monotonic draws", {
+  skip_if_not(projpred_has_mo, "projpred without mo() terms")
+  fit0 <- SW(brm(y ~ mo(xo) + x1, data = dat_mo, empty = TRUE))
+  draws <- cbind(
+    b_Intercept = 1, `b_mo(xo)1` = c(0, 0.5, 1), `b_mo(xo)2` = c(0, -1, -1),
+    `b_mo(xo)3` = c(0, 1, 0), b_x1 = 2
+  )
+  expect_message(out <- brms:::projection_mo_draws(draws[1:2, ], fit0),
+                 "outside the simplex")
+  expect_setequal(colnames(out), c("b_Intercept", "b_x1", "bsp_moxo",
+                                   paste0("simo_moxo1[", 1:3, "]")))
+  simo <- out[, paste0("simo_moxo1[", 1:3, "]")]
+  # all coefficients 0: b = 0 and a uniform simplex
+  expect_equal(unname(out[1, "bsp_moxo"]), 0)
+  expect_equal(unname(simo[1, ]), rep(1 / 3, 3))
+  # b * D * cumsum(simo) gives the cumulative coefficients
+  expect_equal(unname(out[2, "bsp_moxo"] * 3 * cumsum(simo[2, ])),
+               unname(cumsum(draws[2, 2:4])))
+  # coefficients that sum to 0
+  expect_error(brms:::projection_mo_draws(draws[3, , drop = FALSE], fit0),
+               "sum to zero")
+})
+
+test_that("as_brmsfit() converts latent projections with mo() terms", {
+  skip_if_not(projpred_has_mo, "projpred without mo() terms")
+  # the case of a survival model: weibull with right censoring
+  fit_wmo <- ref_fit_mo(ypos | cens(cc) ~ mo(xo) + mo(fo) + x1, dat_mo,
+                        weibull(), aux = list(shape = 2), b = 0.2)
+  prj <- project_latent(fit_wmo, c("mo(xo)", "x1"), seed = 41)
+  fit_prj <- SW(as_brmsfit(prj))
+  expect_setequal(variables(fit_prj),
+                  c("b_Intercept", "b_x1", "bsp_moxo",
+                    paste0("simo_moxo1[", 1:3, "]"), "shape"))
+  keep <- fit_prj$projpred$draw_ids_prj
+  pl <- SM(projpred::proj_linpred(prj, transform = FALSE))
+  expect_equal(unname(posterior_linpred(fit_prj)), sub_rows(pl$pred, keep))
+  expect_lpd_oscale(fit_prj, prj)
+  # from a vsel
+  vs <- SW(SM(projpred::varsel(fit_wmo, latent = TRUE, nterms_max = 2,
+                               seed = 41, verbose = FALSE)))
+  fit_vs <- SW(SM(as_brmsfit(vs, nterms = 2, ndraws = 100)))
+  expect_true(is.brmsfit_projection(fit_vs))
+  expect_true(any(startsWith(variables(fit_vs), "bsp_")))
+  prj_vs <- SW(SM(projpred::project(vs, nterms = 2, ndraws = 100)))
+  keep <- fit_vs$projpred$draw_ids_prj
+  pl <- SM(projpred::proj_linpred(prj_vs, transform = FALSE))
+  expect_equal(unname(posterior_linpred(fit_vs)), sub_rows(pl$pred, keep))
+})
+
 vs_lat <- SW(SM(projpred::cv_varsel(
   fit_pois, latent = TRUE, validate_search = TRUE, nterms_max = 2, seed = 5,
   verbose = FALSE
