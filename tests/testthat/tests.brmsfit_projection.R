@@ -889,12 +889,15 @@ test_that("as_brmsfit() of a latent K-fold vsel stores the validated elpd", {
       "no response-scale log likelihood"
     )
     expect_null(fit_vnb$criteria$kfold)
+    expect_s3_class(fit_vnb$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
   } else {
     fit_vnb <- SW(SM(as_brmsfit(vs_nb, nterms = 1, ndraws = 100)))
     expect_equal(unname(fit_vnb$criteria$kfold$pointwise[, "elpd_kfold"]),
                  lppd_nb)
+    # as after add_criterion(fit, "kfold"): no 'loo' criterion
+    expect_null(fit_vnb$criteria[["loo"]])
+    expect_s3_class(fit_vnb$projpred$loo, PSIS_LOO_CLASS, exact = TRUE)
   }
-  expect_s3_class(fit_vnb$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
 })
 
 test_that("as_brmsfit() refuses non-flexible cumulative thresholds", {
