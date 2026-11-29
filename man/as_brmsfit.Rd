@@ -81,11 +81,11 @@ Each projected draw comes from one draw of the reference model
 
   \bold{Stored cross-validation results}
 
-  With \code{loo = TRUE}, the result stores a \code{"loo"} criterion, and
-  \code{loo} returns it. This criterion is the LOO without validated
+  With \code{loo = TRUE}, the result stores the LOO without validated
   search: a LOO of the submodel, computed with the importance ratios of
-  the reference model. The LOO without validated search does not include
-  the selection of the predictor terms.
+  the reference model. It does not include the selection of the predictor
+  terms. If \code{x} has no validated elpd (see below), this LOO is the
+  \code{"loo"} criterion.
 
   \code{\link[projpred:cv_varsel]{cv_varsel}} with
   \code{validate_search = TRUE} computes an elpd that includes the
@@ -94,12 +94,25 @@ Each projected draw comes from one draw of the reference model
   on the response scale. If \code{x} has the validated elpd,
   \code{as_brmsfit} stores it for the submodel size:
   \itemize{
-  \item LOO-CV with all observations: as the \code{"loo"} criterion, in
-  place of the LOO without validated search.
+  \item LOO-CV with all observations: as the \code{"loo"} criterion.
   \item LOO-CV with \code{nloo} below the number of observations: as the
   \code{"loo_subsample"} criterion.
   \item K-fold CV: as the \code{"kfold"} criterion.
   }
+  In the last two cases, the result has no \code{"loo"} criterion, as a
+  \code{brmsfit} after \code{add_criterion} with only the
+  \code{"loo_subsample"} or \code{"kfold"} criterion. Then
+  \code{loo_compare} with \code{criterion = "loo"} stops with an error.
+  \code{loo_subsample(fit_ref, fit)} compares the validated elpd with a
+  reference model fit \code{fit_ref} that has a \code{"loo_subsample"}
+  criterion of the same observations (from \code{add_criterion} with
+  \code{observations} set to the stored criterion of \code{fit}).
+  \code{kfold(fit_ref, fit)} needs a \code{"kfold"} criterion of
+  \code{fit_ref} with the folds of \code{fit} (\code{add_criterion} with
+  \code{folds = attr(fit$criteria$kfold, "folds")}); otherwise it refits
+  \code{fit_ref} with other folds. After
+  \code{add_criterion} with \code{"loo"}, \code{loo_compare} uses the LOO
+  without validated search.
   If \code{as_brmsfit} finds that it cannot use the validated elpd for
   the submodel, it stores only the LOO without validated search and names
   the reason in a message.
@@ -112,17 +125,25 @@ Each projected draw comes from one draw of the reference model
 
   \bold{Methods}
 
-  \code{loo} returns the stored \code{"loo"} criterion, and
-  \code{model_weights} with \code{weights = "loo"} uses it.
+  \code{loo} returns the stored \code{"loo"} criterion. If there is no
+  \code{"loo"} criterion, \code{loo} returns the LOO without validated
+  search and gives a message that names the validated criterion.
+  \code{model_weights} with \code{weights = "loo"} and
+  \code{add_criterion} with \code{"loo"} use the result of \code{loo}.
+  \code{loo_subsample} and \code{kfold} return the stored
+  \code{"loo_subsample"} and \code{"kfold"} criteria. They cannot compute
+  new results, so they stop with an error if the criterion is not stored
+  (\code{kfold} also if it gets arguments such as \code{K} or
+  \code{folds}).
   \code{loo_predict}, \code{loo_epred}, \code{loo_linpred} and the LOO-PIT
   use the importance ratios of the LOO without validated search, also
   when the \code{"loo"} criterion is the validated elpd. The following
   functions stop with an error, also when the \code{brmsfit_projection}
   is a further model in the call: \code{update}, \code{waic},
-  \code{kfold}, \code{psis}, \code{reloo}, \code{loo_moment_match},
-  \code{loo_subsample}, \code{loo_R2}, \code{loo_model_weights},
-  \code{bridge_sampler}, \code{post_prob}, \code{bayes_factor}, and
-  \code{model_weights} with other \code{weights}.
+  \code{psis}, \code{reloo}, \code{loo_moment_match}, \code{loo_R2},
+  \code{loo_model_weights}, \code{bridge_sampler}, \code{post_prob},
+  \code{bayes_factor}, and \code{model_weights} with other
+  \code{weights}.
 
   \bold{Supported models}
 

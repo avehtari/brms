@@ -41,6 +41,13 @@ model_weights.brmsfit <- function(x, ..., weights = "stacking",
   models <- args$models
   args$models <- NULL
   model_names <- names(models)
+  if (weights != "loo") {
+    for (m in models) {
+      stop_if_projection(
+        m, paste0("model_weights() with weights = '", weights, "'")
+      )
+    }
+  }
   if (weights %in% c("loo", "waic", "kfold")) {
     # Akaike weights based on information criteria
     ics <- rep(NA, length(models))
