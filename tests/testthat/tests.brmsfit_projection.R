@@ -451,7 +451,25 @@ test_that("as_brmsfit() of a subsampled vsel stores 'loo_subsample'", {
   expect_message(fit_ss <- SW(as_brmsfit(vs_ss, nterms = 2, ndraws = 100)),
                  "validated elpd is the 'loo_subsample' criterion")
   ss <- fit_ss$criteria$loo_subsample
-  expect_s3_class(ss, "psis_loo_ss")
+  expect_s3_class(ss, c("projpred_loo_ss", "psis_loo_ss", "psis_loo",
+                        "importance_sampling_loo", "loo"), exact = TRUE)
+  # print(): the projpred header as for LOO-CV and K-fold CV, then the
+  # output of the loo package
+  pr_ss <- capture.output(print(ss))
+  i_head <- grep(paste0(
+    "Cross-validated elpd from projpred (LOO-CV with validated search, ",
+    "submodel size 2)."
+  ), pr_ss, fixed = TRUE)
+  expect_length(i_head, 1)
+  expect_true(any(grepl(
+    paste(nloo, "of", n, "observations in the subsample"), pr_ss,
+    fixed = TRUE
+  )))
+  expect_true(any(grepl("reference PSIS-LOO weights", pr_ss, fixed = TRUE)))
+  i_loo <- grep("subsampling SE", pr_ss, fixed = TRUE)
+  expect_length(i_loo, 1)
+  expect_lt(i_head, i_loo)
+  expect_false(identical(capture.output(print(ss, digits = 3)), pr_ss))
   # as a brmsfit after add_criterion(fit, "loo_subsample"): no 'loo'
   # criterion; loo() gives the LOO without validated search with a message
   expect_null(fit_ss$criteria[["loo"]])

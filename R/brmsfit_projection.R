@@ -734,7 +734,13 @@ projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
     attr(out, "dims") <- c(attr(pareto_k, "ndraws"), length(idx))
     attr(out, "yhash") <- attr(loo_is, "yhash")
     # TODO: replace the loo internals with an exported loo function
-    return(loo:::loo_subsample_estimation_diff_srs(out))
+    out <- loo:::loo_subsample_estimation_diff_srs(out)
+    # print() gives the projpred header, then the output of the loo package
+    class(out) <- c("projpred_loo_ss", class(out))
+    attr(out, "ndraws_prj") <- nrow(ll)
+    attr(out, "cv_method") <- vsel$cv_method
+    attr(out, "nterms") <- nterms
+    return(out)
   }
   pareto_k <- reference_pareto_k(fit_ref, idx)
   pointwise <- cbind(
@@ -799,18 +805,31 @@ projection_kfold_validated <- function(elpd, lpd, vsel, fit_ref, loo_is, nterms,
   out
 }
 
+# the first lines of print() for the validated elpd of projpred (the same
+# for LOO-CV, subsampled LOO-CV and K-fold CV)
+# @param cv name of the cross-validation method
+# @param obs text about the observations
+# @param sfx suffix of p_loo or p_kfold
+print_projpred_loo_header <- function(x, cv, obs, sfx) {
+  cat(paste0(
+    "\nCross-validated elpd from projpred (", cv, " with validated search, ",
+    "submodel size ", attr(x, "nterms"), ").\n",
+    obs, "; the lpd in p_", sfx, " uses the ", attr(x, "ndraws_prj"),
+    " projected draws.\n",
+    "The elpd includes the selection of the predictor terms.\n"
+  ))
+  invisible(x)
+}
+
 #' @export
 print.projpred_loo <- function(x, digits = 1, ...) {
   is_kfold <- inherits(x, "kfold")
   cv <- if (is_kfold) paste0(attr(x, "K"), "-fold CV") else "LOO-CV"
   sfx <- if (is_kfold) "kfold" else "loo"
-  cat(paste0(
-    "\nCross-validated elpd from projpred (", cv, " with validated search, ",
-    "submodel size ", attr(x, "nterms"), ").\n",
-    nrow(x$pointwise), " observations; the lpd in p_", sfx, " uses the ",
-    attr(x, "ndraws_prj"), " projected draws.\n",
-    "The elpd includes the selection of the predictor terms.\n\n"
-  ))
+  print_projpred_loo_header(
+    x, cv = cv, obs = paste(nrow(x$pointwise), "observations"), sfx = sfx
+  )
+  cat("\n")
   print(round(x$estimates, digits))
   pareto_k <- x$diagnostics$pareto_k
   if (length(pareto_k)) {
@@ -822,6 +841,22 @@ print.projpred_loo <- function(x, digits = 1, ...) {
     ))
   }
   invisible(x)
+}
+
+# the projpred header, then the output of print() of the loo package for a
+# subsampled LOO
+#' @export
+print.projpred_loo_ss <- function(x, digits = 1, ...) {
+  obs <- paste(nrow(x$pointwise), "of",
+               length(x$loo_subsampling$elpd_loo_approx),
+               "observations in the subsample")
+  print_projpred_loo_header(x, cv = "LOO-CV", obs = obs, sfx = "loo")
+  cat(paste0(
+    "The MCSE is from the LOO without validated search; the Pareto k ",
+    "values are from the reference PSIS-LOO weights (", attr(x, "dims")[1],
+    " draws).\n"
+  ))
+  NextMethod()
 }
 
 #' @rdname as_brmsfit
