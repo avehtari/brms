@@ -136,9 +136,10 @@
 #'   term, \code{bsp} is \eqn{\sum_k \beta_k / D} and \code{simo} is
 #'   \eqn{\beta / \sum_k \beta_k}. If all coefficients are 0, \code{simo}
 #'   is \eqn{1 / D}. If projpred projects without the monotonicity
-#'   constraint (\code{options(projpred.mo_monotone = FALSE)}), \code{simo}
-#'   can be outside the simplex; the predictions are still those of the
-#'   projection. projpred ignores the argument \code{id} of \code{mo}, so
+#'   constraint (\code{options(projpred.mo_monotone = FALSE)}, or by default
+#'   for reference models with smooth terms in projpred versions that do
+#'   this), \code{simo} can be outside the simplex; the predictions are
+#'   still those of the projection. projpred ignores the argument \code{id} of \code{mo}, so
 #'   \code{as_brmsfit} stops with an error for submodels with \code{mo}
 #'   terms that have the same \code{id}.
 #'   }
@@ -1174,9 +1175,10 @@ projection_mo_draws <- function(draws, fit_sub) {
   if (outside) {
     message("The projection of a mo() term is not monotonic (projpred ",
             "projects without the monotonicity constraint with ",
-            "options(projpred.mo_monotone = FALSE)), so 'simo' parameters ",
-            "of the submodel are outside the simplex. The predictions are ",
-            "those of the projection.")
+            "options(projpred.mo_monotone = FALSE) and, in some versions, ",
+            "by default for reference models with smooth terms), so 'simo' ",
+            "parameters of the submodel are outside the simplex. The ",
+            "predictions are those of the projection.")
   }
   cbind(draws[, !is_mo, drop = FALSE], do.call(cbind, out))
 }
