@@ -415,14 +415,18 @@ test_that("as_brmsfit() gives the LOO warnings only for the stored LOO", {
                   predictor_terms = vs_val$predictor_ranking[2])),
     pk
   )
-  # K-fold: the 'loo' criterion stays the LOO without validated search
+  # K-fold: no 'loo' criterion (the LOO without validated search is not a
+  # criterion), so no warning
   vs_kf <- vs_val
   vs_kf$cv_method <- "kfold"
   vs_kf$K <- 4
-  fit_kf <- expect_warning(
-    SM(as_brmsfit(vs_kf, nterms = 2, ndraws = 100)), pk
+  expect_no_warning(
+    fit_kf <- SM(as_brmsfit(vs_kf, nterms = 2, ndraws = 100))
   )
   expect_s3_class(fit_kf$criteria$kfold, "kfold")
+  expect_null(fit_kf$criteria[["loo"]])
+  # loo() gives the LOO without validated search with its warnings
+  expect_warning(SM(loo(fit_kf)), pk)
   # other warnings are not held
   local_mocked_bindings(projection_loo = function(...) {
     warning("other test warning")
@@ -448,7 +452,35 @@ test_that("as_brmsfit() of a subsampled vsel stores 'loo_subsample'", {
                  "validated elpd is the 'loo_subsample' criterion")
   ss <- fit_ss$criteria$loo_subsample
   expect_s3_class(ss, "psis_loo_ss")
-  expect_s3_class(fit_ss$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+  # as a brmsfit after add_criterion(fit, "loo_subsample"): no 'loo'
+  # criterion; loo() gives the LOO without validated search with a message
+  expect_null(fit_ss$criteria[["loo"]])
+  lo_nv <- fit_ss$projpred$loo
+  expect_s3_class(lo_nv, PSIS_LOO_CLASS, exact = TRUE)
+  msg_nv <- paste0("does not include the selection .* stored ",
+                   "'loo_subsample' criterion; loo_subsample\\(\\) returns it")
+  # (SW(): the Pareto k warnings of this LOO with 100 draws)
+  expect_message(lo <- SW(loo(fit_ss)), msg_nv)
+  expect_identical(lo, lo_nv)
+  expect_message(lo <- SW(loo(fit_ss, save_psis = TRUE)), NA)
+  expect_identical(lo, lo_nv)
+  expect_message(lo2 <- SW(loo(fit_gauss, fit_ss)), msg_nv)
+  expect_equal(lo2$loos[[2]]$pointwise, lo_nv$pointwise)
+  expect_message(SW(loo(fit_gauss, fit_ss, save_psis = TRUE)), msg_nv)
+  # loo_subsample() returns the stored criterion (further models: below)
+  lss <- loo_subsample(fit_ss)
+  expect_equal(lss$estimates, ss$estimates)
+  expect_equal(lss$pointwise, ss$pointwise)
+  # loo_compare() with criterion = "loo" stops
+  expect_error(loo_compare(fit_ss, fit_gauss),
+               "does not contain a precomputed 'loo' criterion")
+  # add_criterion() with "loo" stores the LOO without validated search
+  expect_message(fit_ss_loo <- SW(add_criterion(fit_ss, "loo")), msg_nv)
+  expect_equal(fit_ss_loo$criteria$loo$pointwise, lo_nv$pointwise)
+  expect_message(loo(fit_ss_loo), NA)
+  expect_error(add_criterion(fit_ss, "kfold"),
+               "add_criterion\\(\\) with 'kfold'")
+  expect_error(kfold(fit_ss), "kfold\\(\\) other than the stored")
   expect_equal(nrow(ss$pointwise), nloo)
   expect_equal(unname(ss$pointwise[, "idx"]), sort(vs_ss$loo_inds))
   expect_equal(ss$estimates["elpd_loo", "Estimate"], summary_elpd(vs_ss, 2))
@@ -461,6 +493,26 @@ test_that("as_brmsfit() of a subsampled vsel stores 'loo_subsample'", {
   expect_equal(ss_ref$pointwise[, "idx"], ss$pointwise[, "idx"])
   lc <- SW(loo::loo_compare(ss_ref, ss))
   expect_equal(nrow(lc), 2)
+  # loo_subsample() of both fits uses both stored criteria, with the model
+  # names of the call
+  ls2 <- SW(loo_subsample(fit_ref, fit_ss))
+  expect_equal(names(ls2$loos), c("fit_ref", "fit_ss"))
+  expect_equal(ls2$loos$fit_ss$estimates, ss$estimates)
+  expect_equal(nrow(ls2$diffs), 2)
+  ls3 <- SW(loo_subsample(fit_ss, fit_ref))
+  expect_equal(names(ls3$loos), c("fit_ss", "fit_ref"))
+  # model_weights() with weights = "loo" uses the LOO without validated
+  # search, with the message
+  looic <- c(lo_nv$estimates["looic", "Estimate"],
+             SW(loo(fit_gauss))$estimates["looic", "Estimate"])
+  w_exp <- exp(-(looic - min(looic)) / 2)
+  w_exp <- setNames(w_exp / sum(w_exp), c("fit_ss", "fit_gauss"))
+  expect_message(w <- SW(model_weights(fit_ss, fit_gauss, weights = "loo")),
+                 msg_nv)
+  expect_equal(w, w_exp)
+  expect_message(w <- SW(model_weights(fit_gauss, fit_ss, weights = "loo")),
+                 msg_nv)
+  expect_equal(w, rev(w_exp))
 })
 
 test_that("as_brmsfit() of a K-fold vsel stores 'kfold'", {
@@ -480,7 +532,30 @@ test_that("as_brmsfit() of a K-fold vsel stores 'kfold'", {
   expect_false(any(grepl("folds", msgs)))
   kf <- fit_kf$criteria$kfold
   expect_s3_class(kf, c("projpred_loo", "kfold", "loo"), exact = TRUE)
-  expect_s3_class(fit_kf$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+  # as a brmsfit after add_criterion(fit, "kfold")
+  expect_null(fit_kf$criteria[["loo"]])
+  expect_s3_class(fit_kf$projpred$loo, PSIS_LOO_CLASS, exact = TRUE)
+  expect_message(SW(loo(fit_kf)),
+                 "stored 'kfold' criterion; kfold\\(\\) returns")
+  kf2 <- kfold(fit_kf)
+  expect_equal(kf2$estimates, kf$estimates)
+  expect_error(kfold(fit_kf, K = 2), "kfold\\(\\) other than the stored")
+  expect_error(kfold(fit_kf, chains = 2), "kfold\\(\\) other than the stored")
+  # the stored criteria of both fits, with the model names of the call
+  fit_gk <- fit_gauss
+  fit_gk$criteria$kfold <- kf
+  kf3 <- kfold(fit_kf, fit_gk, compare = FALSE)
+  expect_equal(names(kf3$loos), c("fit_kf", "fit_gk"))
+  kf4 <- kfold(fit_gk, fit_kf, compare = FALSE)
+  expect_equal(names(kf4$loos), c("fit_gk", "fit_kf"))
+  expect_equal(kf4$loos$fit_kf$estimates, kf$estimates)
+  expect_equal(nrow(SW(kfold(fit_kf, fit_gk))$diffs), 2)
+  # model_weights() with weights = "kfold" stops in both orders
+  msg <- "is not available for a 'brmsfit_projection'"
+  expect_error(model_weights(fit_kf, fit_gk, weights = "kfold"), msg)
+  expect_error(model_weights(fit_gk, fit_kf, weights = "kfold"), msg)
+  expect_error(loo_subsample(fit_kf), "without a stored 'loo_subsample'")
+  expect_error(loo_compare(fit_kf, fit_gauss), "precomputed 'loo' criterion")
   expect_equal(attr(kf, "K"), K)
   expect_equal(as.integer(attr(kf, "folds")), folds)
   expect_equal(kf$estimates["elpd_kfold", "Estimate"],
@@ -1229,6 +1304,13 @@ test_that(paste(
   expect_false(is.brmsfit_projection(fit_full))
   expect_equal(as_draws_matrix(fit_full), as_draws_matrix(fit_small))
   expect_s3_class(fit_full$criteria$loo, "psis_loo")
+  # a stored 'loo_subsample' criterion is not the 'loo' criterion
+  vs_ss <- vs_full
+  vs_ss$refmodel$fit$criteria$loo_subsample <-
+    structure(list(), class = c("psis_loo_ss", "psis_loo", "loo"))
+  fit_full_ss <- SM(SW(as_brmsfit(vs_ss, nterms = 2)))
+  expect_s3_class(fit_full_ss$criteria[["loo"]], "psis_loo", exact = FALSE)
+  expect_false(inherits(fit_full_ss$criteria[["loo"]], "psis_loo_ss"))
   # the 'loo' criterion and the reference model results of projpred's LOO:
   cvvs <- SW(projpred::cv_varsel(fit_small, validate_search = FALSE,
                                  seed = 5, verbose = FALSE))

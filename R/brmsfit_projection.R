@@ -53,11 +53,11 @@
 #'
 #'   \bold{Stored cross-validation results}
 #'
-#'   With \code{loo = TRUE}, the result stores a \code{"loo"} criterion, and
-#'   \code{loo} returns it. This criterion is the LOO without validated
+#'   With \code{loo = TRUE}, the result stores the LOO without validated
 #'   search: a LOO of the submodel, computed with the importance ratios of
-#'   the reference model. The LOO without validated search does not include
-#'   the selection of the predictor terms.
+#'   the reference model. It does not include the selection of the predictor
+#'   terms. If \code{x} has no validated elpd (see below), this LOO is the
+#'   \code{"loo"} criterion.
 #'
 #'   \code{\link[projpred:cv_varsel]{cv_varsel}} with
 #'   \code{validate_search = TRUE} computes an elpd that includes the
@@ -66,12 +66,25 @@
 #'   on the response scale. If \code{x} has the validated elpd,
 #'   \code{as_brmsfit} stores it for the submodel size:
 #'   \itemize{
-#'   \item LOO-CV with all observations: as the \code{"loo"} criterion, in
-#'   place of the LOO without validated search.
+#'   \item LOO-CV with all observations: as the \code{"loo"} criterion.
 #'   \item LOO-CV with \code{nloo} below the number of observations: as the
 #'   \code{"loo_subsample"} criterion.
 #'   \item K-fold CV: as the \code{"kfold"} criterion.
 #'   }
+#'   In the last two cases, the result has no \code{"loo"} criterion, as a
+#'   \code{brmsfit} after \code{add_criterion} with only the
+#'   \code{"loo_subsample"} or \code{"kfold"} criterion. Then
+#'   \code{loo_compare} with \code{criterion = "loo"} stops with an error.
+#'   \code{loo_subsample(fit_ref, fit)} compares the validated elpd with a
+#'   reference model fit \code{fit_ref} that has a \code{"loo_subsample"}
+#'   criterion of the same observations (from \code{add_criterion} with
+#'   \code{observations} set to the stored criterion of \code{fit}).
+#'   \code{kfold(fit_ref, fit)} needs a \code{"kfold"} criterion of
+#'   \code{fit_ref} with the folds of \code{fit} (\code{add_criterion} with
+#'   \code{folds = attr(fit$criteria$kfold, "folds")}); otherwise it refits
+#'   \code{fit_ref} with other folds. After
+#'   \code{add_criterion} with \code{"loo"}, \code{loo_compare} uses the LOO
+#'   without validated search.
 #'   If \code{as_brmsfit} finds that it cannot use the validated elpd for
 #'   the submodel, it stores only the LOO without validated search and names
 #'   the reason in a message.
@@ -84,17 +97,25 @@
 #'
 #'   \bold{Methods}
 #'
-#'   \code{loo} returns the stored \code{"loo"} criterion, and
-#'   \code{model_weights} with \code{weights = "loo"} uses it.
+#'   \code{loo} returns the stored \code{"loo"} criterion. If there is no
+#'   \code{"loo"} criterion, \code{loo} returns the LOO without validated
+#'   search and gives a message that names the validated criterion.
+#'   \code{model_weights} with \code{weights = "loo"} and
+#'   \code{add_criterion} with \code{"loo"} use the result of \code{loo}.
+#'   \code{loo_subsample} and \code{kfold} return the stored
+#'   \code{"loo_subsample"} and \code{"kfold"} criteria. They cannot compute
+#'   new results, so they stop with an error if the criterion is not stored
+#'   (\code{kfold} also if it gets arguments such as \code{K} or
+#'   \code{folds}).
 #'   \code{loo_predict}, \code{loo_epred}, \code{loo_linpred} and the LOO-PIT
 #'   use the importance ratios of the LOO without validated search, also
 #'   when the \code{"loo"} criterion is the validated elpd. The following
 #'   functions stop with an error, also when the \code{brmsfit_projection}
 #'   is a further model in the call: \code{update}, \code{waic},
-#'   \code{kfold}, \code{psis}, \code{reloo}, \code{loo_moment_match},
-#'   \code{loo_subsample}, \code{loo_R2}, \code{loo_model_weights},
-#'   \code{bridge_sampler}, \code{post_prob}, \code{bayes_factor}, and
-#'   \code{model_weights} with other \code{weights}.
+#'   \code{psis}, \code{reloo}, \code{loo_moment_match}, \code{loo_R2},
+#'   \code{loo_model_weights}, \code{bridge_sampler}, \code{post_prob},
+#'   \code{bayes_factor}, and \code{model_weights} with other
+#'   \code{weights}.
 #'
 #'   \bold{Supported models}
 #'
@@ -284,7 +305,7 @@ full_ref_fit <- function(fit, add_loo = TRUE) {
           "as_brmsfit() returns the reference model fit (all its draws)",
           str_if(add_loo, "; its 'loo' criterion is the PSIS-LOO of this fit"),
           ".")
-  if (add_loo && is.null(fit$criteria$loo)) {
+  if (add_loo && is.null(fit$criteria[["loo"]])) {
     # not add_criterion(), which saves a fit that has a 'file'
     fit$criteria$loo <- loo.brmsfit(fit)
   }
@@ -490,16 +511,24 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
       loo_val <- projection_loo_validated(fit_sub, fit, vsel, val, loo_is)
       if (!is.null(loo_val)) {
         fit_sub$criteria[[val$criterion]] <- loo_val
-        loo_validated <- val$criterion == "loo"
+        loo_validated <- TRUE
         if (val$criterion != "loo") {
+          # as a brmsfit after add_criterion() with only this criterion: no
+          # 'loo' criterion, so that loo_compare() does not use the LOO
+          # without validated search; loo() returns that LOO with a message
+          fit_sub$criteria$loo <- NULL
+          fit_sub$projpred$loo <- loo_is
+          # loo() gives these Pareto k warnings with this LOO
+          fit_sub$projpred$loo_warnings <- ulapply(warns, conditionMessage)
           cmp <- if (val$criterion == "kfold") {
             "loo_compare(..., criterion = \"kfold\")"
           } else {
-            "loo::loo_compare() on the stored objects"
+            paste0("loo_subsample(fit_ref, fit), where fit_ref has a ",
+                   "'loo_subsample' criterion of the same observations")
           }
-          message("The 'loo' criterion does not include the selection of ",
-                  "the submodel. The validated elpd is the '",
-                  val$criterion, "' criterion; compare it with ", cmp, ".")
+          message("The validated elpd is the '", val$criterion,
+                  "' criterion; ", val$criterion, "() returns it. Compare ",
+                  "it with ", cmp, ". The result has no 'loo' criterion.")
         }
       }
     }
@@ -514,8 +543,8 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
 
 # message that the stored LOO is the LOO without validated search
 message_nonvalidated <- function(reason) {
-  message("The stored LOO does not include the selection of the submodel (",
-          reason, ").")
+  message("The stored LOO does not include the selection of the predictor ",
+          "terms (", reason, ").")
   invisible(NULL)
 }
 
@@ -1148,6 +1177,39 @@ stop_if_projection <- function(x, what) {
   invisible(x)
 }
 
+# the stored LOO of a brmsfit_projection: the 'loo' criterion or, if the
+# validated elpd is a 'loo_subsample' or 'kfold' criterion, the LOO without
+# validated search (with a message that names the validated criterion)
+# @param save_psis no message (the calls of loo_predict() and the LOO-PIT)?
+#   The warnings stay.
+projection_stored_loo <- function(x, save_psis = FALSE) {
+  # [[ ]] without partial matching ('loo' would match 'loo_subsample' or
+  # 'loo_warnings')
+  out <- x$criteria[["loo"]]
+  if (!is.null(out)) {
+    return(out)
+  }
+  out <- x$projpred[["loo"]]
+  if (is.null(out)) {
+    stop2("No stored LOO; use as_brmsfit(loo = TRUE).")
+  }
+  if (!isTRUE(save_psis)) {
+    crit <- intersect(c("loo_subsample", "kfold"), names(x$criteria))
+    message(
+      "This LOO does not include the selection of the predictor terms.",
+      str_if(length(crit), paste0(
+        " The validated elpd is the stored '", crit[1], "' criterion; ",
+        crit[1], "() returns it."
+      ))
+    )
+  }
+  # the Pareto k warnings of this LOO, as loo() of a brmsfit gives them
+  for (w in x$projpred$loo_warnings) {
+    warning2(w)
+  }
+  out
+}
+
 # loo() returns the stored LOO object, with its importance-sampling object,
 # so that loo_predict(), loo_epred(), loo_linpred() and the LOO-PIT (which
 # call loo(save_psis = TRUE)) use the reference ratios
@@ -1172,10 +1234,7 @@ loo.brmsfit_projection <- function(x, ..., save_psis = FALSE,
       "loo() with 'ndraws' or 'draw_ids' (the stored LOO uses all draws)"
     )
   }
-  out <- x$criteria$loo
-  if (is.null(out)) {
-    stop2("No stored LOO; use as_brmsfit(loo = TRUE).")
-  }
+  out <- projection_stored_loo(x, save_psis = save_psis)
   if (isTRUE(save_psis) && is.null(out$psis_object)) {
     stop2("The stored LOO uses standard importance sampling (few draws), ",
           "so loo_predict(), loo_epred(), loo_linpred() and the LOO-PIT ",
@@ -1184,11 +1243,15 @@ loo.brmsfit_projection <- function(x, ..., save_psis = FALSE,
   out
 }
 
-# add_criterion(): the stored criteria and "bayes_R2" (valid for projected
-# draws); other criteria stop
+# add_criterion(): the stored criteria, "bayes_R2" (valid for projected
+# draws) and "loo" (if the 'loo' criterion is missing, loo() gives the LOO
+# without validated search with a message, as loo() computes the LOO of a
+# brmsfit); other criteria stop
 #' @export
 add_criterion.brmsfit_projection <- function(x, criterion, ...) {
-  bad <- setdiff(criterion, c(names(x$criteria), "bayes_R2", "R2"))
+  ok <- c(names(x$criteria), str_if(!is.null(x$projpred[["loo"]]), "loo"),
+          "bayes_R2", "R2")
+  bad <- setdiff(criterion, ok)
   if (length(bad)) {
     stop_projection(paste0("add_criterion() with ", collapse_comma(bad)))
   }
@@ -1213,9 +1276,21 @@ waic.brmsfit_projection <- function(x, ...) {
   stop_projection("waic()")
 }
 
+# kfold() returns the stored 'kfold' criterion (the validated elpd), as for a
+# brmsfit with this criterion; it cannot compute new results
 #' @export
-kfold.brmsfit_projection <- function(x, ...) {
-  stop_projection("kfold()")
+kfold.brmsfit_projection <- function(x, ..., model_names = NULL) {
+  # other named arguments (for example 'K' or 'folds') need new results
+  arg_nms <- setdiff(names(match.call())[-1],
+                     c("", "x", "compare", "model_names"))
+  if (is.null(x$criteria$kfold) || length(arg_nms)) {
+    stop_projection("kfold() other than the stored 'kfold' criterion")
+  }
+  # the names of the models in the call of the user
+  if (is.null(model_names)) {
+    model_names <- names(split_dots(x, ...)$models)
+  }
+  kfold.brmsfit(x, ..., model_names = model_names)
 }
 
 #' @export
@@ -1233,9 +1308,22 @@ loo_moment_match.brmsfit_projection <- function(x, ...) {
   stop_projection("loo_moment_match()")
 }
 
+# loo_subsample() returns the stored 'loo_subsample' criterion (the validated
+# elpd), as for a brmsfit with this criterion; it cannot compute new results.
+# As loo_subsample.brmsfit() with a stored criterion, it ignores arguments
+# such as 'observations'.
 #' @export
-loo_subsample.brmsfit_projection <- function(x, ...) {
-  stop_projection("loo_subsample()")
+loo_subsample.brmsfit_projection <- function(x, ..., model_names = NULL) {
+  if (is.null(x$criteria$loo_subsample)) {
+    stop_projection(
+      "loo_subsample() without a stored 'loo_subsample' criterion"
+    )
+  }
+  # the names of the models in the call of the user
+  if (is.null(model_names)) {
+    model_names <- names(split_dots(x, ...)$models)
+  }
+  loo_subsample.brmsfit(x, ..., model_names = model_names)
 }
 
 #' @export
