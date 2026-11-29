@@ -164,9 +164,10 @@ Each projected draw comes from one draw of the reference model
   term, \code{bsp} is \eqn{\sum_k \beta_k / D} and \code{simo} is
   \eqn{\beta / \sum_k \beta_k}. If all coefficients are 0, \code{simo}
   is \eqn{1 / D}. If projpred projects without the monotonicity
-  constraint (\code{options(projpred.mo_monotone = FALSE)}), \code{simo}
-  can be outside the simplex; the predictions are still those of the
-  projection. projpred ignores the argument \code{id} of \code{mo}, so
+  constraint (\code{options(projpred.mo_monotone = FALSE)}, or by default
+  for reference models with smooth terms in projpred versions that do
+  this), \code{simo} can be outside the simplex; the predictions are
+  still those of the projection. projpred ignores the argument \code{id} of \code{mo}, so
   \code{as_brmsfit} stops with an error for submodels with \code{mo}
   terms that have the same \code{id}.
   }
