@@ -1540,13 +1540,16 @@ test_that("as_brmsfit() converts projections with smooth and group terms", {
                  sub_rows(projpred::proj_epred(prj, newdata = nd_sm), keep),
                  info = info)
     # the group SD of the submodel fit of the first draw (projpred's own
-    # multilevel fit, an lme4 fit, or the lme4 part of a gamm4 fit)
+    # multilevel fit, an lme4 fit, or the lme4 part of a gamm4 fit); for a
+    # fit of all draws at once, the SD that projpred gives for this draw
     fit_1 <- prj$outdmin[[keep[1]]]
     if (inherits(fit_1, "projpred_mlvl")) {
       sd_1 <- fit_1$sd[["g"]]
-    } else {
+    } else if (inherits(fit_1, c("gamm4", "merMod"))) {
       mer_1 <- if (inherits(fit_1, "gamm4")) fit_1$mer else fit_1
       sd_1 <- attr(lme4::VarCorr(mer_1)$g, "stddev")
+    } else {
+      sd_1 <- as.matrix(prj, nm_scheme = "brms")[keep[1], "sd_g__Intercept"]
     }
     expect_equal(as.matrix(fit_prj, variable = "sd_g__Intercept")[1, 1],
                  unname(sd_1), info = info)
@@ -1566,22 +1569,32 @@ test_that("as_brmsfit() converts projections with smooth and group terms", {
     prj_mm <- SW(projpred::project(fit_sm, predictor_terms = c("v", "(1 | g)"),
                                    ndraws = 100, seed = 305))
     expect_prj_conversion(prj_mm, info = paste(fam_nm, "GLMM"))
-    # GAMM submodel
-    prj <- SW(projpred::project(fit_sm,
-                                predictor_terms = c("s(x)", "v", "(1 | g)"),
-                                ndraws = 100, seed = 304))
-    expect_s3_class(prj$outdmin[[1]], "gamm4")
-    msg_am <- tryCatch({
-      as.matrix(prj)
-      ""
-    }, error = conditionMessage)
-    skip_if(grepl("(GAMMs) yet", msg_am, fixed = TRUE),
-            "projpred without GAMM support in as.matrix()")
-    fit_prj <- expect_prj_conversion(prj, info = paste(fam_nm, "GAMM"))
-    expect_true(all(c("sds_sx_1", "sd_g__Intercept", "r_g[g1,Intercept]") %in%
-                      variables(fit_prj)), info = fam_nm)
-    expect_false(anyNA(as.matrix(fit_prj, variable = "sds_sx_1")),
-                 info = fam_nm)
+    # GAMM submodel. Some projpred versions fit the Gaussian GAMM submodels
+    # of all draws at once; option 'projpred.mlvl_fixed_basis = FALSE' gives
+    # the gamm4 fits of each draw (other projpred versions ignore the option).
+    fixed_vals <- if (fam_nm == "gaussian") c(TRUE, FALSE) else FALSE
+    for (fixed in fixed_vals) {
+      info_gamm <- paste(fam_nm, "GAMM", if (fixed) "default" else "gamm4")
+      old_opts <- options(projpred.mlvl_fixed_basis = fixed)
+      prj <- SW(projpred::project(fit_sm,
+                                  predictor_terms = c("s(x)", "v", "(1 | g)"),
+                                  ndraws = 100, seed = 304))
+      options(old_opts)
+      if (!fixed) {
+        expect_s3_class(prj$outdmin[[1]], "gamm4")
+      }
+      msg_am <- tryCatch({
+        as.matrix(prj)
+        ""
+      }, error = conditionMessage)
+      skip_if(grepl("(GAMMs) yet", msg_am, fixed = TRUE),
+              "projpred without GAMM support in as.matrix()")
+      fit_prj <- expect_prj_conversion(prj, info = info_gamm)
+      expect_true(all(c("sds_sx_1", "sd_g__Intercept", "r_g[g1,Intercept]") %in%
+                        variables(fit_prj)), info = info_gamm)
+      expect_false(anyNA(as.matrix(fit_prj, variable = "sds_sx_1")),
+                   info = info_gamm)
+    }
   }
 })
 
