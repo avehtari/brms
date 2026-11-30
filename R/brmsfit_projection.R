@@ -121,8 +121,12 @@
 #'
 #'   \itemize{
 #'   \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
-#'   \code{poisson}, \code{categorical} and \code{cumulative}, with the
-#'   traditional or augmented-data projection.
+#'   \code{poisson}, \code{negbinomial}, \code{categorical} and
+#'   \code{cumulative}, with the traditional or augmented-data projection.
+#'   For \code{negbinomial}, the traditional projection needs a
+#'   \pkg{projpred} version after 3.0.0. The \code{shape} of the submodel
+#'   is the projected shape (element \code{dis} of the projection), also if
+#'   the reference model has a fixed \code{shape}.
 #'   \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
 #'   \code{poisson}, \code{cumulative}, \code{negbinomial}, \code{weibull}
 #'   and \code{lognormal}, with the latent projection.
@@ -491,6 +495,13 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   colnames(draws) <- rename_projection_b(colnames(draws))
   if (latent) {
     draws <- projection_latent_draws(draws, fit, family, ch$ref_ids)
+  } else if (family$family == "negbinomial") {
+    # as.matrix() of the projection does not have the projected shape
+    shape <- prj$dis[ch$keep]
+    if (length(shape) != nrow(draws) || !all(is.finite(shape) & shape > 0)) {
+      stop2("The projection has no valid projected 'shape' (element 'dis').")
+    }
+    draws <- cbind(draws, shape = shape)
   }
   # correlations of singular fits can exceed [-1, 1] by rounding errors
   is_cor <- grepl("^cor_", colnames(draws))
@@ -869,8 +880,8 @@ is.brmsfit_projection <- function(x) {
 # families supported by as_brmsfit.projection() with the traditional or the
 # augmented-data projection
 projection_families <- function() {
-  c("gaussian", "bernoulli", "binomial", "poisson", "categorical",
-    "cumulative")
+  c("gaussian", "bernoulli", "binomial", "poisson", "negbinomial",
+    "categorical", "cumulative")
 }
 
 # families supported by as_brmsfit.projection() with the latent projection

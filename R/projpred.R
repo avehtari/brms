@@ -151,6 +151,13 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     }
   }
 
+  if (family$family == "negbinomial" && !latent &&
+      !projpred_supports_negbinomial()) {
+    stop2("The traditional projection of family 'negbinomial' needs a ",
+          "version of projpred that supports it. Please update package ",
+          "'projpred' or use 'latent = TRUE'.")
+  }
+
   # only use the raw formula for selection of terms
   formula <- formula$formula
   # LHS should only contain the response variable
@@ -167,6 +174,15 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     } else if (family$family == "Gamma") {
       dis <- paste0("shape", usc(resp))
       dis <- as.data.frame(object, variable = dis)[[dis]]
+    } else if (family$family == "negbinomial") {
+      # for the negative binomial family, 'dis' holds the shape draws
+      shape_fix <- bterms$fdpars$shape$value
+      if (!is.null(shape_fix)) {
+        dis <- rep(as.numeric(shape_fix), ndraws(object))
+      } else {
+        dis <- paste0("shape", usc(resp))
+        dis <- as.data.frame(object, variable = dis)[[dis]]
+      }
     }
   }
 
@@ -413,4 +429,19 @@ latent_ilink_cumulative <- function(object, family, bterms, resp) {
   # returned function):
   rm(draws_mat)
   out
+}
+
+# does projpred support the traditional projection of negbinomial()?
+# Checks the feature instead of a version number: projpred versions without
+# this support stop in extend_family()
+projpred_supports_negbinomial <- function() {
+  tryCatch({
+    projpred::extend_family(negbinomial())
+    TRUE
+  }, error = function(e) {
+    if (grepl("is not supported", conditionMessage(e), fixed = TRUE)) {
+      return(FALSE)
+    }
+    stop(e)
+  })
 }
