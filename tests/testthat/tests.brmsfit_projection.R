@@ -1193,14 +1193,99 @@ test_that("as_brmsfit() checks the size and family for the other approach", {
 
   expect_error(as_brmsfit(vs_lat, nterms = 3, latent = FALSE),
                "between 0 and 2")
-  # projpred has no traditional projection for negbinomial()
-  vs_nb <- vs_lat
-  vs_nb$refmodel$fit <- ref_fit_draws(
-    cnt ~ x1 + x2, dat, negbinomial(),
-    cf = c(b_Intercept = 0.5, b_x1 = 0.5, b_x2 = 0), aux = list(shape = 3)
+  # projpred has no traditional projection for weibull()
+  vs_wb <- vs_lat
+  vs_wb$refmodel$fit <- ref_fit_draws(
+    ypos ~ x1 + x2, dat, weibull(),
+    cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0), aux = list(shape = 2)
   )
-  expect_error(as_brmsfit(vs_nb, nterms = 1, latent = FALSE),
+  expect_error(as_brmsfit(vs_wb, nterms = 1, latent = FALSE),
                "supports only the latent projection")
+})
+
+# does projpred support the traditional projection of negbinomial()?
+projpred_has_nb <- brms:::projpred_supports_negbinomial()
+
+test_that("get_refmodel() refuses the traditional negbinomial() projection", {
+  skip_if(projpred_has_nb,
+          "projpred with the traditional negbinomial projection")
+  fit_nb <- ref_fit_draws(cnt ~ x1 + x2, dat, negbinomial(),
+                          cf = c(b_Intercept = 0.5, b_x1 = 0.5, b_x2 = 0),
+                          aux = list(shape = 3))
+  expect_error(projpred::get_refmodel(fit_nb),
+               "needs a version of projpred that supports it")
+})
+
+test_that("as_brmsfit() converts traditional projections of negbinomial()", {
+  skip_if_not(projpred_has_nb,
+              "projpred without the traditional negbinomial projection")
+  fit_nb <- ref_fit_draws(cnt ~ x1 + x2, dat, negbinomial(),
+                          cf = c(b_Intercept = 0.5, b_x1 = 0.5, b_x2 = 0),
+                          aux = list(shape = 3))
+  # get_refmodel() passes the 'shape' draws as 'dis'
+  refm <- projpred::get_refmodel(fit_nb)
+  expect_equal(refm$dis, as.vector(as.matrix(fit_nb, variable = "shape")))
+  # 101 draws: as_brmsfit() drops one so that both chains have 50 draws
+  prj <- SW(projpred::project(refm, predictor_terms = "x1", ndraws = 101,
+                              seed = 21))
+  fit_prj <- SW(as_brmsfit(prj))
+  expect_setequal(variables(fit_prj), c("b_Intercept", "b_x1", "shape"))
+  expect_equal(fit_prj$projpred$approach, "traditional")
+  keep <- fit_prj$projpred$draw_ids_prj
+  expect_false(identical(keep, seq_along(keep)))
+  # 'shape' is the projected shape, not the shape of the reference draw
+  expect_equal(as.vector(as.matrix(fit_prj, variable = "shape")),
+               unname(prj$dis[keep]))
+  expect_equal(unname(posterior_epred(fit_prj)),
+               sub_rows(projpred::proj_epred(prj), keep))
+  expect_equal(
+    unname(log_lik(fit_prj)),
+    sub_rows(projpred::proj_linpred(prj, integrated = FALSE)$lpd, keep)
+  )
+  expect_s3_class(fit_prj$criteria$loo, PSIS_LOO_CLASS, exact = TRUE)
+
+  # sqrt link: the submodel has the link of the reference model
+  fit_sq <- ref_fit_draws(cnt ~ x1 + x2, dat, negbinomial(link = "sqrt"),
+                          cf = c(b_Intercept = 1.5, b_x1 = 0.3, b_x2 = 0),
+                          aux = list(shape = 3))
+  prj_sq <- SW(projpred::project(fit_sq, predictor_terms = "x1",
+                                 ndraws = 100, seed = 23))
+  fit_prj_sq <- SW(as_brmsfit(prj_sq))
+  keep <- fit_prj_sq$projpred$draw_ids_prj
+  expect_equal(unname(posterior_epred(fit_prj_sq)),
+               sub_rows(projpred::proj_epred(prj_sq), keep))
+
+  # a fixed 'shape' of the reference model gives constant 'dis'; the
+  # submodel has the projected shape
+  fit_fix <- SW(brm(bf(cnt ~ x1 + x2, shape = 3), data = dat,
+                    family = negbinomial(), empty = TRUE))
+  b_fix <- as.matrix(fit_nb, variable = c("b_Intercept", "b_x1", "b_x2"))
+  fit_fix$fit <- brms:::stanfit_from_draws(
+    b_fix, chain = rep(1:2, each = nrow(b_fix) / 2), model_name = "reference"
+  )
+  expect_equal(projpred::get_refmodel(fit_fix)$dis, rep(3, nrow(b_fix)))
+  prj_fix <- SW(projpred::project(fit_fix, predictor_terms = "x1",
+                                  ndraws = 100, seed = 24))
+  fit_prj_fix <- SW(as_brmsfit(prj_fix))
+  keep <- fit_prj_fix$projpred$draw_ids_prj
+  expect_equal(as.vector(as.matrix(fit_prj_fix, variable = "shape")),
+               unname(prj_fix$dis[keep]))
+  expect_equal(unname(log_lik(fit_prj_fix)),
+               sub_rows(projpred::proj_linpred(prj_fix,
+                                               integrated = FALSE)$lpd, keep))
+
+  # latent search, traditional projection onto the submodel
+  vs_nb <- SW(SM(projpred::varsel(fit_nb, latent = TRUE, nterms_max = 2,
+                                  seed = 5, verbose = FALSE)))
+  fit_trad <- SW(SM(as_brmsfit(vs_nb, nterms = 1, ndraws = 100,
+                               latent = FALSE, seed = 22)))
+  expect_equal(fit_trad$projpred$approach, "traditional")
+  prj_trad <- SW(projpred::project(
+    fit_nb, predictor_terms = vs_nb$predictor_ranking[1], ndraws = 100,
+    seed = 22
+  ))
+  expect_equal(as_draws_matrix(fit_trad),
+               as_draws_matrix(SW(as_brmsfit(prj_trad))))
 })
 
 test_that("as_brmsfit() supports cens() with the latent projection", {

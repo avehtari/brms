@@ -149,8 +149,12 @@ Each projected draw comes from one draw of the reference model
 
   \itemize{
   \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
-  \code{poisson}, \code{categorical} and \code{cumulative}, with the
-  traditional or augmented-data projection.
+  \code{poisson}, \code{negbinomial}, \code{categorical} and
+  \code{cumulative}, with the traditional or augmented-data projection.
+  For \code{negbinomial}, the traditional projection needs a
+  \pkg{projpred} version after 3.0.0. The \code{shape} of the submodel
+  is the projected shape (element \code{dis} of the projection), also if
+  the reference model has a fixed \code{shape}.
   \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
   \code{poisson}, \code{cumulative}, \code{negbinomial}, \code{weibull}
   and \code{lognormal}, with the latent projection.
