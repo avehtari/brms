@@ -1540,16 +1540,16 @@ test_that("as_brmsfit() converts projections with smooth and group terms", {
                  sub_rows(projpred::proj_epred(prj, newdata = nd_sm), keep),
                  info = info)
     # the group SD of the submodel fit of the first draw (projpred's own
-    # multilevel fit, an lme4 fit, or the lme4 part of a gamm4 fit); for a
-    # fit of all draws at once, the SD that projpred gives for this draw
+    # multilevel fit, projpred's GAMM fit of all draws at once, an lme4 fit,
+    # or the lme4 part of a gamm4 fit)
     fit_1 <- prj$outdmin[[keep[1]]]
-    if (inherits(fit_1, "projpred_mlvl")) {
+    if (inherits(fit_1, c("projpred_mlvl", "projpred_gamm_fixed"))) {
       sd_1 <- fit_1$sd[["g"]]
     } else if (inherits(fit_1, c("gamm4", "merMod"))) {
       mer_1 <- if (inherits(fit_1, "gamm4")) fit_1$mer else fit_1
       sd_1 <- attr(lme4::VarCorr(mer_1)$g, "stddev")
     } else {
-      sd_1 <- as.matrix(prj, nm_scheme = "brms")[keep[1], "sd_g__Intercept"]
+      stop("Unexpected class of the submodel fit: ", class(fit_1)[1])
     }
     expect_equal(as.matrix(fit_prj, variable = "sd_g__Intercept")[1, 1],
                  unname(sd_1), info = info)
@@ -1575,13 +1575,17 @@ test_that("as_brmsfit() converts projections with smooth and group terms", {
     fixed_vals <- if (fam_nm == "gaussian") c(TRUE, FALSE) else FALSE
     for (fixed in fixed_vals) {
       info_gamm <- paste(fam_nm, "GAMM", if (fixed) "default" else "gamm4")
-      old_opts <- options(projpred.mlvl_fixed_basis = fixed)
-      prj <- SW(projpred::project(fit_sm,
-                                  predictor_terms = c("s(x)", "v", "(1 | g)"),
-                                  ndraws = 100, seed = 304))
-      options(old_opts)
+      prj <- local({
+        old_opts <- options(projpred.mlvl_fixed_basis = fixed)
+        on.exit(options(old_opts))
+        SW(projpred::project(fit_sm,
+                             predictor_terms = c("s(x)", "v", "(1 | g)"),
+                             ndraws = 100, seed = 304))
+      })
       if (!fixed) {
         expect_s3_class(prj$outdmin[[1]], "gamm4")
+      } else if (exists("divmin_gamm_fixed", asNamespace("projpred"))) {
+        expect_s3_class(prj$outdmin[[1]], "projpred_gamm_fixed")
       }
       msg_am <- tryCatch({
         as.matrix(prj)
