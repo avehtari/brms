@@ -156,8 +156,9 @@ Each projected draw comes from one draw of the reference model
   is the projected shape (element \code{dis} of the projection), also if
   the reference model has a fixed \code{shape}.
   \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
-  \code{poisson}, \code{cumulative}, \code{negbinomial}, \code{weibull}
-  and \code{lognormal}, with the latent projection.
+  \code{poisson}, \code{cumulative}, \code{negbinomial}, \code{weibull},
+  \code{lognormal}, \code{beta_binomial}, \code{zero_inflated_binomial}
+  and \code{zero_inflated_beta_binomial}, with the latent projection.
   \item Addition terms \code{trials} and \code{weights}.
   \item Addition terms \code{cens} and \code{trunc}, with the latent
   projection only.
@@ -192,8 +193,10 @@ Each projected draw comes from one draw of the reference model
   \code{\link[projpred:get_refmodel]{get_refmodel}}. The \code{vsel}
   method with \code{latent = TRUE} does this itself after a search with
   the traditional projection.
-  \item \code{negbinomial} and \code{weibull}: \code{shape} is the
-  \code{shape} of the reference draw.
+  \item Other families: the other distributional parameters (for
+  example \code{shape}, \code{phi} and \code{zi}) are those of the
+  reference draw. \code{as_brmsfit} stops with an error if the reference
+  model has a fixed or predicted distributional parameter.
   \item \code{cumulative}: each threshold is the threshold of the
   reference draw minus the projected intercept.
   }
