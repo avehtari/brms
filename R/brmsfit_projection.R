@@ -165,10 +165,10 @@
 #'   \code{\link[projpred:get_refmodel]{get_refmodel}}. The \code{vsel}
 #'   method with \code{latent = TRUE} does this itself after a search with
 #'   the traditional projection.
-#'   \item Other families: the other distributional parameters (for
-#'   example \code{shape}, \code{phi} and \code{zi}) are those of the
-#'   reference draw. \code{as_brmsfit} stops with an error if the reference
-#'   model has a fixed or predicted distributional parameter.
+#'   \item Families other than \code{gaussian}, \code{lognormal} and
+#'   \code{cumulative}: the other distributional parameters (for example
+#'   \code{shape}, \code{phi} and \code{zi}) are those of the reference
+#'   draw, or their fixed values.
 #'   \item \code{cumulative}: each threshold is the threshold of the
 #'   reference draw minus the projected intercept.
 #'   }
@@ -920,13 +920,18 @@ projection_latent_draws <- function(draws, fit, family, ref_ids) {
     # the other dpars (for example 'shape', 'phi' and 'zi') are those of the
     # reference draw, as in the response-scale functions of the latent
     # projection
+    fdpars <- brmsterms(formula(fit))$fdpars
     for (dp in setdiff(valid_dpars(family), "mu")) {
-      if (!dp %in% variables(fit)) {
-        stop2("The reference model has no '", dp, "' draws (for example, a ",
-              "fixed or predicted '", dp, "'); this is not supported.")
+      if (dp %in% variables(fit)) {
+        dp_draws <- unname(as.matrix(fit, variable = dp)[ref_ids, 1])
+      } else if (is.numeric(fdpars[[dp]]$value)) {
+        # the submodel has the fixed value as constant draws
+        dp_draws <- rep(fdpars[[dp]]$value, nrow(draws))
+      } else {
+        stop2("The reference model has neither '", dp, "' draws nor a ",
+              "fixed value of '", dp, "'; this is not supported.")
       }
-      dp_draws <- as.matrix(fit, variable = dp)[ref_ids, 1]
-      draws <- cbind(draws, unname(dp_draws))
+      draws <- cbind(draws, dp_draws)
       colnames(draws)[ncol(draws)] <- dp
     }
   } else {
@@ -1089,14 +1094,14 @@ projection_par_names <- function(fit) {
       ))
     }
   }
-  aux <- switch(family(fit)$family,
-    gaussian = , lognormal = "sigma",
-    negbinomial = , weibull = "shape",
-    beta_binomial = "phi",
-    zero_inflated_binomial = "zi",
-    zero_inflated_beta_binomial = c("phi", "zi"),
-    NULL
-  )
+  # the other dpars are single parameters (the projection has no
+  # distributional terms); the categorical and ordinal families have none
+  # ('disc' of the ordinal families is fixed)
+  family <- family(fit)
+  aux <- NULL
+  if (!is_categorical(family) && !is_ordinal(family)) {
+    aux <- setdiff(valid_dpars(family), "mu")
+  }
   c(out, aux)
 }
 

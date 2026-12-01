@@ -837,31 +837,67 @@ test_that("as_brmsfit() converts latent projections of families with trials", {
     zero_inflated_beta_binomial = list(family = zero_inflated_beta_binomial(),
                                        aux = list(phi = 5, zi = 0.2))
   )
+  # brms versions without the response-scale functions of these families
+  # give the latent projection observation weights other than 1
+  skip_if_not(
+    exists("latent_oscale_families", envir = asNamespace("brms")) &&
+      "beta_binomial" %in% names(brms:::latent_oscale_families())
+  )
+  # projpred versions without the latent projection of these families give
+  # an error for them
+  project_trials <- function(fit) {
+    tryCatch(project_latent(fit, "x1", seed = 18), error = function(e) {
+      if (!grepl("does not support the brms family", conditionMessage(e),
+                 fixed = TRUE)) {
+        stop(e)
+      }
+      NULL
+    })
+  }
+  expect_converted <- function(fit_prj, prj, info) {
+    keep <- fit_prj$projpred$draw_ids_prj
+    pl <- SM(projpred::proj_linpred(prj, transform = FALSE))
+    expect_equal(unname(posterior_linpred(fit_prj)), sub_rows(pl$pred, keep),
+                 info = info)
+    # brms defines the response-scale log likelihood of these families
+    lpd <- SM(projpred::proj_linpred(prj, transform = TRUE,
+                                     integrated = FALSE)$lpd)
+    expect_false(anyNA(lpd), info = info)
+    expect_lpd_oscale(fit_prj, prj)
+  }
   for (nm in names(cases)) {
     fit <- ref_fit_draws(ytr | trials(10) ~ x1 + x2, dat_tr,
                          cases[[nm]]$family,
                          cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0),
                          aux = cases[[nm]]$aux)
-    # brms versions without the response-scale functions of these families
-    # and projpred versions without their latent projection give an error
-    prj <- try(project_latent(fit, "x1", seed = 18), silent = TRUE)
-    skip_if(inherits(prj, "try-error"),
-            paste("no latent projection of", nm))
+    prj <- project_trials(fit)
+    skip_if(is.null(prj), "projpred has no latent projection of these families")
     fit_prj <- SW(as_brmsfit(prj))
     aux_nms <- names(cases[[nm]]$aux)
     expect_setequal(variables(fit_prj), c("b_Intercept", "b_x1", aux_nms))
-    keep <- fit_prj$projpred$draw_ids_prj
     ids_ref <- fit_prj$projpred$draw_ids_ref
     for (a in aux_nms) {
       expect_equal(as.vector(as.matrix(fit_prj, variable = a)),
                    as.vector(as.matrix(fit, variable = a))[ids_ref],
                    info = paste(nm, a))
     }
-    pl <- SM(projpred::proj_linpred(prj, transform = FALSE))
-    expect_equal(unname(posterior_linpred(fit_prj)), sub_rows(pl$pred, keep),
-                 info = nm)
-    expect_lpd_oscale(fit_prj, prj)
+    expect_converted(fit_prj, prj, nm)
   }
+  # a fixed 'phi' gives constant 'phi' draws of the submodel
+  fit_fix <- SW(brm(bf(ytr | trials(10) ~ x1 + x2, phi = 5), data = dat_tr,
+                    family = beta_binomial(), empty = TRUE))
+  fit_bb <- ref_fit_draws(ytr | trials(10) ~ x1 + x2, dat_tr, beta_binomial(),
+                          cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0),
+                          aux = list(phi = 5))
+  b_fix <- as.matrix(fit_bb, variable = c("b_Intercept", "b_x1", "b_x2"))
+  fit_fix$fit <- brms:::stanfit_from_draws(
+    b_fix, chain = rep(1:2, each = nrow(b_fix) / 2), model_name = "reference"
+  )
+  prj_fix <- project_trials(fit_fix)
+  fit_prj_fix <- SW(as_brmsfit(prj_fix))
+  expect_equal(as.vector(as.matrix(fit_prj_fix, variable = "phi")),
+               rep(5, ndraws(fit_prj_fix)))
+  expect_converted(fit_prj_fix, prj_fix, "fixed phi")
 })
 
 # projpred versions without mo() terms give an error for them
