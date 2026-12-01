@@ -193,10 +193,10 @@ Each projected draw comes from one draw of the reference model
   \code{\link[projpred:get_refmodel]{get_refmodel}}. The \code{vsel}
   method with \code{latent = TRUE} does this itself after a search with
   the traditional projection.
-  \item Other families: the other distributional parameters (for
-  example \code{shape}, \code{phi} and \code{zi}) are those of the
-  reference draw. \code{as_brmsfit} stops with an error if the reference
-  model has a fixed or predicted distributional parameter.
+  \item Families other than \code{gaussian}, \code{lognormal} and
+  \code{cumulative}: the other distributional parameters (for example
+  \code{shape}, \code{phi} and \code{zi}) are those of the reference
+  draw, or their fixed values.
   \item \code{cumulative}: each threshold is the threshold of the
   reference draw minus the projected intercept.
   }
