@@ -824,6 +824,46 @@ test_that("as_brmsfit() converts latent projections of other families", {
   }
 })
 
+test_that("as_brmsfit() converts latent projections of families with trials", {
+  # 'phi' and 'zi' are those of the reference draw. The number of trials is
+  # the same for all observations, as the response-scale functions of brms
+  # require.
+  dat_tr <- dat
+  dat_tr$ytr <- rbinom(n, 10, plogis(0.3 + 0.5 * dat$x1))
+  cases <- list(
+    beta_binomial = list(family = beta_binomial(), aux = list(phi = 5)),
+    zero_inflated_binomial = list(family = zero_inflated_binomial(),
+                                  aux = list(zi = 0.2)),
+    zero_inflated_beta_binomial = list(family = zero_inflated_beta_binomial(),
+                                       aux = list(phi = 5, zi = 0.2))
+  )
+  for (nm in names(cases)) {
+    fit <- ref_fit_draws(ytr | trials(10) ~ x1 + x2, dat_tr,
+                         cases[[nm]]$family,
+                         cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0),
+                         aux = cases[[nm]]$aux)
+    # brms versions without the response-scale functions of these families
+    # and projpred versions without their latent projection give an error
+    prj <- try(project_latent(fit, "x1", seed = 18), silent = TRUE)
+    skip_if(inherits(prj, "try-error"),
+            paste("no latent projection of", nm))
+    fit_prj <- SW(as_brmsfit(prj))
+    aux_nms <- names(cases[[nm]]$aux)
+    expect_setequal(variables(fit_prj), c("b_Intercept", "b_x1", aux_nms))
+    keep <- fit_prj$projpred$draw_ids_prj
+    ids_ref <- fit_prj$projpred$draw_ids_ref
+    for (a in aux_nms) {
+      expect_equal(as.vector(as.matrix(fit_prj, variable = a)),
+                   as.vector(as.matrix(fit, variable = a))[ids_ref],
+                   info = paste(nm, a))
+    }
+    pl <- SM(projpred::proj_linpred(prj, transform = FALSE))
+    expect_equal(unname(posterior_linpred(fit_prj)), sub_rows(pl$pred, keep),
+                 info = nm)
+    expect_lpd_oscale(fit_prj, prj)
+  }
+})
+
 # projpred versions without mo() terms give an error for them
 projpred_has_mo <- exists("mo_effects", envir = asNamespace("projpred"))
 
