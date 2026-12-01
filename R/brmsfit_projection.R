@@ -1092,6 +1092,9 @@ projection_par_names <- function(fit) {
   aux <- switch(family(fit)$family,
     gaussian = , lognormal = "sigma",
     negbinomial = , weibull = "shape",
+    beta_binomial = "phi",
+    zero_inflated_binomial = "zi",
+    zero_inflated_beta_binomial = c("phi", "zi"),
     NULL
   )
   c(out, aux)
