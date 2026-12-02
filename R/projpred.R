@@ -57,9 +57,13 @@
 #'   terms \code{cens} (except interval censoring) and \code{trunc} (with the
 #'   same bounds for all observations, and not for the last three families).
 #'   For the last three families, these functions also support \code{trials}
-#'   if all observations have the same number of trials. The latent projection
-#'   itself does not use the numbers of trials, but with these functions,
-#'   predictions for new data with another number of trials give an error.
+#'   if all observations have the same number of trials. For \code{binomial},
+#'   \pkg{projpred} defines the functions if all observations have one trial,
+#'   and \pkg{brms} defines them (without \code{cens} and \code{trunc}) if
+#'   all observations have the same larger number of trials; other numbers of
+#'   trials give an error. The latent projection itself does not use the
+#'   numbers of trials, but with these functions, predictions for new data
+#'   with another number of trials give an error.
 #'   For other families and addition terms, \pkg{brms} gives a warning, and
 #'   the response-scale results are \code{NA} or not valid.
 #'
@@ -205,7 +209,11 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     user_oscale <- any(oscale_args %in% names(list(...)))
     # the latent projection of projpred does not support observation weights
     mdata <- .extract_model_data(object, resp = resp, extract_y = FALSE)
-    if (latent_uses_trials(family_name)) {
+    # binomial models with one trial per observation use the functions of
+    # projpred
+    binom_one <- family_name == "binomial" &&
+      isTRUE(all((object$brms_latent_trials %||% mdata$weights) == 1))
+    if (latent_uses_trials(family_name) && !binom_one) {
       # K-fold refits take the numbers of trials from the full fit (see
       # 'cvrefbuilder' below), so that all folds use the same functions
       trials_fit <- object$brms_latent_trials %||% unique(mdata$weights)
@@ -215,6 +223,11 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
         )
         if (is.null(unsupported)) {
           trials_oscale <- trials_fit
+        } else if (family_name == "binomial") {
+          # with observation weights of 1, the binomial functions of
+          # projpred would use one trial per observation
+          stop2("The latent projection of family 'binomial' with trials ",
+                "other than 1 is not supported for ", unsupported, ".")
         }
       }
     } else if (!isTRUE(all(mdata$weights == 1))) {
@@ -545,6 +558,8 @@ latent_oscale_families <- function() {
     negbinomial = list(),
     weibull = list(),
     lognormal = list(dis = "sigma"),
+    # with one trial per observation, projpred defines the functions
+    binomial = list(trials = TRUE),
     beta_binomial = list(trials = TRUE),
     zero_inflated_binomial = list(trials = TRUE),
     zero_inflated_beta_binomial = list(trials = TRUE)
@@ -593,6 +608,14 @@ latent_oscale_unsupported <- function(family_name, bterms, data,
       out <- paste0(out, " with addition argument(s) ", collapse_comma(ad))
     }
     return(out)
+  }
+  if (family_name == "binomial") {
+    ad <- c("cens", "trunc")
+    ad <- ad[ulapply(bterms$adforms[ad], is.formula)]
+    if (length(ad)) {
+      return(paste0("addition argument(s) ", collapse_comma(ad),
+                    " in family 'binomial'"))
+    }
   }
   if (is.formula(bterms$adforms$se)) {
     # the functions do not get the standard errors of new observations
@@ -700,11 +723,14 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
                                trials = NULL, warn = TRUE) {
   binom_ad <- c("cens", "trunc")
   binom_ad <- binom_ad[ulapply(bterms$adforms[binom_ad], is.formula)]
-  if (family_name == "binomial" && length(binom_ad)) {
+  # binomial models with one trial per observation (no 'trials') use the
+  # functions of projpred
+  binom_projpred <- family_name == "binomial" && is.null(trials)
+  if (binom_projpred && length(binom_ad)) {
     # the projpred functions for binomial models ignore these terms
     unsupported <- paste0("addition argument(s) ", collapse_comma(binom_ad),
                           " in family 'binomial'")
-  } else if (family_name == "binomial" || is_categorical(family) ||
+  } else if (binom_projpred || is_categorical(family) ||
              is_ordinal(family)) {
     # projpred defines the functions for these families
     return(NULL)

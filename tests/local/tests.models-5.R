@@ -298,6 +298,7 @@ sim_latent_data <- function(N = 100) {
   dat$n_bb <- 20
   dat$y_bb <- rbinom(N, dat$n_bb, rbeta(N, 5 * plogis(eta), 5 * plogis(-eta)))
   dat$y_zi <- ifelse(runif(N) < 0.2, 0, dat$y_bb)
+  dat$y_bin <- rbinom(N, dat$n_bb, plogis(eta))
   dat$eta <- eta
   dat
 }
@@ -383,6 +384,8 @@ test_that("projpred latent projection supports families with trials",
   trials <- dat$n_bb[1]
 
   fits <- list(
+    binomial = brm(y_bin | trials(n_bb) ~ x1 + x2 + x3, data = dat,
+                   family = binomial(), refresh = 0),
     beta_binomial = brm(y_bb | trials(n_bb) ~ x1 + x2 + x3, data = dat,
                         family = beta_binomial(), refresh = 0),
     zero_inflated_binomial = brm(y_zi | trials(n_bb) ~ x1 + x2 + x3,
@@ -519,16 +522,26 @@ test_that("projpred latent projection warns or stops for unsupported models",
     unsupp_reason(y_weib | cens(c_weib) + trunc(lb = 0) ~ x1, "gaussian")
   )
 
-  # weights and trials other than 1 are not supported
+  # weights other than 1 are not supported
   dat$w <- runif(N, 0.5, 2)
   fit_w <- brm(y_weib | weights(w) ~ x1, data = dat, family = weibull(),
                empty = TRUE)
   expect_error(projpred::get_refmodel(fit_w, latent = TRUE),
                "does not support 'weights' or 'trials'")
-  fit_tr <- brm(y_nb | trials(200) ~ x1, data = dat, family = binomial(),
-                empty = TRUE)
-  expect_error(projpred::get_refmodel(fit_tr, latent = TRUE),
-               "does not support 'weights' or 'trials'")
+  # binomial models with trials other than 1 stop if brms cannot define the
+  # functions (projpred's functions would use one trial per observation)
+  dat$n_var <- rep(c(10, 20), length.out = N)
+  dat$y_var <- pmin(dat$y_bin, dat$n_var)
+  fit_tr_var <- brm(y_var | trials(n_var) ~ x1, data = dat,
+                    family = binomial(), empty = TRUE)
+  expect_error(projpred::get_refmodel(fit_tr_var, latent = TRUE),
+               "numbers of trials that vary between observations",
+               fixed = TRUE)
+  fit_tr_trunc <- brm(y_bin | trials(n_bb) + trunc(ub = 20) ~ x1, data = dat,
+                      family = binomial(), empty = TRUE)
+  expect_error(projpred::get_refmodel(fit_tr_trunc, latent = TRUE),
+               "addition argument(s) 'trunc' in family 'binomial'",
+               fixed = TRUE)
 }))
 
 test_that("projpred latent projection handles varying numbers of trials",

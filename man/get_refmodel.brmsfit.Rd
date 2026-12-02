@@ -96,9 +96,13 @@ The \code{extract_model_data} function used internally by
   terms \code{cens} (except interval censoring) and \code{trunc} (with the
   same bounds for all observations, and not for the last three families).
   For the last three families, these functions also support \code{trials}
-  if all observations have the same number of trials. The latent projection
-  itself does not use the numbers of trials, but with these functions,
-  predictions for new data with another number of trials give an error.
+  if all observations have the same number of trials. For \code{binomial},
+  \pkg{projpred} defines the functions if all observations have one trial,
+  and \pkg{brms} defines them (without \code{cens} and \code{trunc}) if
+  all observations have the same larger number of trials; other numbers of
+  trials give an error. The latent projection itself does not use the
+  numbers of trials, but with these functions, predictions for new data
+  with another number of trials give an error.
   For other families and addition terms, \pkg{brms} gives a warning, and
   the response-scale results are \code{NA} or not valid.
 
