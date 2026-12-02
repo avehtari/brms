@@ -429,6 +429,7 @@ test_that("projpred latent projection supports families with trials",
   out <- check_latent_oscale(fit_trunc, trials = trials,
                              info = "binomial trunc")
   expect_equal(attr(out$ref$family$latent_ll_oscale, "trunc_bounds")$ub, 15)
+  # draws of rejection sampling without a valid try are rounded to the bound
   expect_true(all(out$ppd <= 15))
 
   # the K-fold reference models of a binomial model use the number of trials

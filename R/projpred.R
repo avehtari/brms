@@ -872,7 +872,15 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
       idxs = idxs_prjdraws
     )
     out <- lapply(seq_cols(ilpreds_resamp), pp_fun, prep = prep_pp)
-    do_call(cbind, out)
+    out <- do_call(cbind, out)
+    if (use_int(prep_pp$family)) {
+      # as in posterior_predict(): invalid draws of truncated discrete
+      # families are at the bounds plus 1e-10
+      out <- check_discrete_trunc_bounds(
+        out, lb = prep_pp$data$lb, ub = prep_pp$data$ub
+      )
+    }
+    out
   }
   out <- nlist(latent_ilink, latent_ll_oscale, latent_ppd_oscale)
   # check for the feature instead of a version number, so that development
