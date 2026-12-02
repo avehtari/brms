@@ -415,6 +415,44 @@ test_that("projpred latent projection supports families with trials",
       fixed = TRUE
     )
   }
+
+  # binomial with cens() and trunc()
+  dat$c_bin <- as.numeric(dat$y_bin >= 15)
+  dat$y_bin15 <- pmin(dat$y_bin, 15)
+  fit_cens <- brm(y_bin15 | trials(n_bb) + cens(c_bin) ~ x1 + x2 + x3,
+                  data = dat, family = binomial(), refresh = 0)
+  out <- check_latent_oscale(fit_cens, cens = dat$c_bin, trials = trials,
+                             info = "binomial cens")
+  expect_equal(out$ref$wobs, rep(1, N))
+  fit_trunc <- brm(y_bin15 | trials(n_bb) + trunc(ub = 15) ~ x1 + x2 + x3,
+                   data = dat, family = binomial(), refresh = 0)
+  out <- check_latent_oscale(fit_trunc, trials = trials,
+                             info = "binomial trunc")
+  expect_equal(attr(out$ref$family$latent_ll_oscale, "trunc_bounds")$ub, 15)
+  expect_true(all(out$ppd <= 15))
+
+  # the K-fold reference models of a binomial model use the number of trials
+  # of the full fit
+  fit_bin <- fits$binomial
+  fit_fold <- update(fit_bin, newdata = dat[-(1:20), ], refresh = 0)
+  ref_fold <- projpred::get_refmodel(fit_bin, latent = TRUE)$cvrefbuilder(
+    fit_fold
+  )
+  expect_equal(ref_fold$wobs, rep(1, N - 20))
+  ll_fold <- ref_fold$family$latent_ll_oscale(
+    trials * posterior_linpred(fit_fold, transform = TRUE),
+    dis = ref_fold$dis, y_oscale = ref_fold$y_oscale, cens = NULL,
+    cl_ref = seq_len(ndraws(fit_fold))
+  )
+  expect_equivalent(ll_fold, log_lik(fit_fold))
+
+  # binomial models with one trial per observation keep the functions of
+  # projpred
+  fit_one <- brm(y_bern | trials(1) ~ x1, data = dat, family = binomial(),
+                 refresh = 0)
+  ref_one <- projpred::get_refmodel(fit_one, latent = TRUE)
+  expect_identical(ref_one$family$latent_ll_oscale,
+                   projpred:::latent_ll_oscale_binom_nocats)
 }))
 
 test_that("projpred latent functions use refits, clusters, and weights",
@@ -537,11 +575,13 @@ test_that("projpred latent projection warns or stops for unsupported models",
   expect_error(projpred::get_refmodel(fit_tr_var, latent = TRUE),
                "numbers of trials that vary between observations",
                fixed = TRUE)
-  fit_tr_trunc <- brm(y_bin | trials(n_bb) + trunc(ub = 20) ~ x1, data = dat,
-                      family = binomial(), empty = TRUE)
-  expect_error(projpred::get_refmodel(fit_tr_trunc, latent = TRUE),
-               "addition argument(s) 'trunc' in family 'binomial'",
-               fixed = TRUE)
+  fit_tr <- brm(y_bin | trials(n_bb) ~ x1, data = dat, family = binomial(),
+                empty = TRUE)
+  expect_error(
+    projpred::get_refmodel(fit_tr, latent = TRUE,
+                           latent_ilink = function(...) NULL),
+    "are not used if some of these functions are passed", fixed = TRUE
+  )
 }))
 
 test_that("projpred latent projection handles varying numbers of trials",

@@ -59,9 +59,10 @@
 #'   For the last three families, these functions also support \code{trials}
 #'   if all observations have the same number of trials. For \code{binomial},
 #'   \pkg{projpred} defines the functions if all observations have one trial,
-#'   and \pkg{brms} defines them (without \code{cens} and \code{trunc}) if
-#'   all observations have the same larger number of trials; other numbers of
-#'   trials give an error. The latent projection itself does not use the
+#'   and \pkg{brms} defines them if all observations have the same number of
+#'   trials, above 1. Other binomial models give an error, unless the user
+#'   passes all of \code{latent_ilink}, \code{latent_ll_oscale}, and
+#'   \code{latent_ppd_oscale}. The latent projection itself does not use the
 #'   numbers of trials, but with these functions, predictions for new data
 #'   with another number of trials give an error.
 #'   For other families and addition terms, \pkg{brms} gives a warning, and
@@ -217,6 +218,18 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
       # K-fold refits take the numbers of trials from the full fit (see
       # 'cvrefbuilder' below), so that all folds use the same functions
       trials_fit <- object$brms_latent_trials %||% unique(mdata$weights)
+      # with observation weights of 1, the binomial functions of projpred
+      # would use one trial per observation, so binomial models need all
+      # response-scale functions from brms or from the user
+      binom_funs <- c("latent_ilink", "latent_ll_oscale", "latent_ppd_oscale")
+      binom_msg <- paste0(
+        "The latent projection of family 'binomial' with numbers of trials ",
+        "other than 1 needs the response-scale functions of brms, which "
+      )
+      binom_hint <- paste0(
+        "Pass 'latent_ilink', 'latent_ll_oscale', and 'latent_ppd_oscale' ",
+        "via '...' (see ?projpred::extend_family)."
+      )
       if (!user_oscale) {
         unsupported <- latent_oscale_unsupported(
           family_name, bterms, data = object$data, trials = trials_fit
@@ -224,11 +237,13 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
         if (is.null(unsupported)) {
           trials_oscale <- trials_fit
         } else if (family_name == "binomial") {
-          # with observation weights of 1, the binomial functions of
-          # projpred would use one trial per observation
-          stop2("The latent projection of family 'binomial' with trials ",
-                "other than 1 is not supported for ", unsupported, ".")
+          stop2(binom_msg, "are not available for ", unsupported, ". ",
+                binom_hint)
         }
+      } else if (family_name == "binomial" &&
+                 !all(binom_funs %in% names(list(...)))) {
+        stop2(binom_msg, "are not used if some of these functions are ",
+              "passed. ", binom_hint)
       }
     } else if (!isTRUE(all(mdata$weights == 1))) {
       stop2("Projpred does not support 'weights' or 'trials' other than 1 ",
@@ -587,14 +602,17 @@ latent_uses_trials <- function(family_name) {
 }
 
 # Check if brms can define the response-scale functions of the latent
-# projection for a family other than binomial, categorical, and ordinal ones.
+# projection for a family other than categorical and ordinal ones, and for
+# binomial models with numbers of trials other than 1 (projpred defines the
+# functions for binomial models with one trial per observation).
 #
 # @param family_name The brms name of the family.
 # @param bterms A brmsterms object.
 # @param data The data of the model.
 # @param trials The unique numbers of trials of the model (only used for the
 #   families with `trials = TRUE` in latent_oscale_families(); NULL counts as
-#   numbers of trials that vary).
+#   numbers of trials that vary, so do not use NULL for binomial models with
+#   one trial per observation).
 #
 # @return NULL if brms can define the functions. Otherwise, the reason for the
 #   warning of latent_oscale_funs().
@@ -608,14 +626,6 @@ latent_oscale_unsupported <- function(family_name, bterms, data,
       out <- paste0(out, " with addition argument(s) ", collapse_comma(ad))
     }
     return(out)
-  }
-  if (family_name == "binomial") {
-    ad <- c("cens", "trunc")
-    ad <- ad[ulapply(bterms$adforms[ad], is.formula)]
-    if (length(ad)) {
-      return(paste0("addition argument(s) ", collapse_comma(ad),
-                    " in family 'binomial'"))
-    }
   }
   if (is.formula(bterms$adforms$se)) {
     # the functions do not get the standard errors of new observations

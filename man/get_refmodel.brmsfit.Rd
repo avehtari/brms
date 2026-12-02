@@ -98,9 +98,10 @@ The \code{extract_model_data} function used internally by
   For the last three families, these functions also support \code{trials}
   if all observations have the same number of trials. For \code{binomial},
   \pkg{projpred} defines the functions if all observations have one trial,
-  and \pkg{brms} defines them (without \code{cens} and \code{trunc}) if
-  all observations have the same larger number of trials; other numbers of
-  trials give an error. The latent projection itself does not use the
+  and \pkg{brms} defines them if all observations have the same number of
+  trials, above 1. Other binomial models give an error, unless the user
+  passes all of \code{latent_ilink}, \code{latent_ll_oscale}, and
+  \code{latent_ppd_oscale}. The latent projection itself does not use the
   numbers of trials, but with these functions, predictions for new data
   with another number of trials give an error.
   For other families and addition terms, \pkg{brms} gives a warning, and
