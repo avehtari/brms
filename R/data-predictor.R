@@ -988,7 +988,6 @@ data_special_prior <- function(bframe, data, prior, sdata = NULL) {
   # it is still the same as the order in the Stan code
   Kscales <- 0
   if (has_special_prior(prior, px, class = "b")) {
-    check_special_prior_nb(bframe, prior)
     # coefficients with their own prior are excluded from the special prior
     coef_b <- special_prior_coef_b(bframe)
     n_excluded <- sum(special_prior_excluded(prior, bframe, coef_b))

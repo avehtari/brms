@@ -382,7 +382,6 @@ stan_special_prior <- function(bterms, out, prior, normalize, ...) {
   if (!has_special_prior(prior, px)) {
     return(out)
   }
-  check_special_prior_nb(bterms, prior)
   special <- get_special_prior(prior, px, main = TRUE)
   str_add(out$data) <- glue(
     "  int<lower=1> Kscales{p};  // number of local scale parameters\n"
@@ -505,9 +504,9 @@ stan_prior_non_centered <- function(class = "b", suffix = "", suffix_class = "",
   csfx2 <- glue("{class}{suffix_class}{suffix}")
   Ksfx <- glue("K{suffix_K}{suffix}")
   lpdf <- stan_lpdf_name(normalize)
-  # only coefficients of prior class 'b' can have their own prior
   excluded <- special_prior_excluded(prior, px, coef)
   if (any(excluded)) {
+    # only coefficients of prior class 'b' can have their own prior
     stopifnot(class == "b", !nzchar(suffix_class))
     px <- check_prefix(px)
     if (all(excluded)) {
@@ -552,9 +551,12 @@ stan_prior_non_centered <- function(class = "b", suffix = "", suffix_class = "",
 
 # Stan code of the special prior on a subset of the coefficients of class 'b'
 # the other coefficients have their own priors
+# @param suffix shared suffix of the involved variables
 # @param Ksfx name of the number of coefficients
+# @param prior a brmsprior object
+# @param coef names of the coefficients
+# @param px list or data.frame after which to subset 'prior'
 # @param excluded logical vector; which coefficients have their own prior
-# other arguments as in stan_prior_non_centered
 stan_prior_non_centered_excl <- function(suffix, Ksfx, prior, coef, px,
                                          excluded, normalize = TRUE) {
   out <- list()
@@ -562,10 +564,10 @@ stan_prior_non_centered_excl <- function(suffix, Ksfx, prior, coef, px,
   lpdf <- stan_lpdf_name(normalize)
   Jspecial <- glue("Jspecial_{csfx}")
   ind_special <- which(!excluded)
+  ind_special_str <- paste0(ind_special, collapse = ", ")
   str_add(out$tdata_def) <- glue(
     "  // indices of the coefficients {csfx} with the special prior\n",
-    "  array[{length(ind_special)}] int {Jspecial} = ",
-    "{{{paste0(ind_special, collapse = ', ')}}};\n"
+    "  array[{length(ind_special)}] int {Jspecial} = {{{ind_special_str}}};\n"
   )
   str_add(out$par) <- glue(
     "  vector[size({Jspecial})] z{csfx};  // unscaled coefficients\n"
@@ -590,14 +592,15 @@ stan_prior_non_centered_excl <- function(suffix, Ksfx, prior, coef, px,
   if (length(ind_free)) {
     Jfree <- glue("Jfree_{csfx}")
     free_par <- glue("par_{csfx}")
+    ind_free_str <- paste0(ind_free, collapse = ", ")
     str_add(out$tdata_def) <- glue(
-      "  // indices of the coefficients {csfx} with their own prior\n",
-      "  array[{length(ind_free)}] int {Jfree} = ",
-      "{{{paste0(ind_free, collapse = ', ')}}};\n"
+      "  // indices of the estimated coefficients {csfx}",
+      " with their own prior\n",
+      "  array[{length(ind_free)}] int {Jfree} = {{{ind_free_str}}};\n"
     )
     str_add(out$par) <- glue(
       "  vector[size({Jfree})] {free_par};",
-      "  // coefficients with their own prior\n"
+      "  // estimated coefficients with their own prior\n"
     )
     str_add(out$tpar_special_prior) <- glue(
       "  {csfx}[{Jfree}] = {free_par};\n"

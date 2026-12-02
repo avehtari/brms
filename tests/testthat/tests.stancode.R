@@ -235,8 +235,7 @@ test_that("special shrinkage priors appear in the Stan code", {
   expect_error(stancode(y ~ cs(x1), dat, acat(), prior = prior(R2D2())),
                "Special priors are not yet allowed")
   bprior <- prior(horseshoe()) + prior(normal(0, 1), coef = "y")
-  # SW: brms warns first that the global prior of class 'b' is not used
-  expect_error(SW(stancode(x1 ~ y, dat, prior = bprior)),
+  expect_error(stancode(x1 ~ y, dat, prior = bprior),
                "special prior of class 'b' applies to no coefficient")
   bprior <- prior(R2D2(main = TRUE)) + prior(R2D2(), class = sd) +
     prior(normal(0, 1), class = sd, group = "g")
@@ -272,14 +271,14 @@ test_that("coefficients with own priors are excluded from special priors", {
     prior(constant(1), class = b, coef = x2)
   scode <- stancode(y ~ x1 + x2 + x3 + mo(z), dat, prior = bprior)
   expect_match2(scode, "array[2] int Jspecial_b = {1, 3};")
-  expect_false(grepl("Jfree_b ", scode, fixed = TRUE))
+  expect_true(!grepl("Jfree_b ", scode))
   expect_match2(scode, "b[2] = 1;")
   expect_match2(scode, "sdb = scales[(1):(size(Jspecial_b))];")
-  # all monotonic coefficients are excluded: bsp is an ordinary parameter
+  # bsp is an ordinary parameter if all its coefficients are excluded
   expect_match2(scode, "vector[Ksp] bsp;  // special effects coefficients")
   expect_match2(scode, "lprior += normal_lpdf(bsp[1] | 0, 1);")
-  expect_false(grepl("zbsp", scode, fixed = TRUE))
-  expect_false(grepl("sdbsp", scode, fixed = TRUE))
+  expect_true(!grepl("zbsp", scode))
+  expect_true(!grepl("sdbsp", scode))
 
   # excluded intercept in the coefficient vector
   bprior <- prior(R2D2()) + prior(normal(0, 10), class = b, coef = Intercept)
@@ -290,9 +289,9 @@ test_that("coefficients with own priors are excluded from special priors", {
   # without exclusions the Stan code is unchanged
   scode <- stancode(y ~ x1 + x2, dat, prior = prior(R2D2()))
   expect_match2(scode, "b = zb .* sdb;  // scale coefficients")
-  expect_false(grepl("Jspecial", scode, fixed = TRUE))
+  expect_true(!grepl("Jspecial", scode))
 
-  # partial exclusion in bsp and bs; the Stan data agree with the Stan code
+  # some coefficients of bsp and bs are excluded
   dat2 <- data.frame(y = rnorm(30), x1 = rnorm(30), x2 = rnorm(30),
                      x3 = rnorm(30), z = sample(1:4, 30, TRUE),
                      z2 = sample(1:4, 30, TRUE))
@@ -312,6 +311,7 @@ test_that("coefficients with own priors are excluded from special priors", {
   ))
   expect_match2(scode, "lprior += normal_lpdf(bsp[1] | 0, 1);")
   expect_match2(scode, "lprior += normal_lpdf(bs[1] | 0, 1);")
+  # the Stan data agree with the Stan code
   sdata <- standata(bform, dat2, prior = bprior)
   expect_equal(sdata$Kscales, sdata$Kc + 1 + 1)
 
@@ -344,6 +344,48 @@ test_that("coefficients with own priors are excluded from special priors", {
   expect_error(
     standata(bf(y ~ x1 + x2, decomp = "QR"), dat, prior = bprior),
     "cannot be combined with special priors when using the QR decomposition"
+  )
+})
+
+test_that("special priors that apply to no coefficient are handled", {
+  dat <- data.frame(y = rnorm(10), x1 = rnorm(10), g = rep(1:5, 2))
+  own_prior <- prior(normal(0, 1), class = b, coef = x1)
+
+  # the error comes without the warning about an unused global prior
+  bprior <- prior(R2D2()) + own_prior
+  expect_silent(expect_error(
+    stancode(y ~ x1, dat, prior = bprior),
+    "special prior of class 'b' applies to no coefficient"
+  ))
+  expect_silent(expect_error(
+    standata(y ~ x1, dat, prior = bprior),
+    "special prior of class 'b' applies to no coefficient"
+  ))
+
+  # the arguments of the main special prior define the prior of class 'sd'
+  bprior <- prior(R2D2(main = TRUE)) + prior(R2D2(), class = sd) + own_prior
+  expect_silent(scode <- stancode(y ~ x1 + (1|g), dat, prior = bprior))
+  expect_match2(scode, "sd_1 = scales[(1):(M_1)];")
+  expect_true(!grepl("sdb", scode))
+  expect_silent(sdata <- standata(y ~ x1 + (1|g), dat, prior = bprior))
+  expect_equal(sdata$Kscales, 1)
+  bprior <- prior(R2D2(main = TRUE), dpar = sigma) +
+    prior(R2D2(), class = sd, dpar = sigma) +
+    prior(normal(0, 1), class = b, coef = x1, dpar = sigma)
+  expect_silent(stancode(bf(y ~ 1, sigma ~ x1 + (1|g)), dat, prior = bprior))
+
+  # a special prior that is not the main one is not used
+  bprior <- prior(R2D2()) + prior(R2D2(main = TRUE), class = sd) + own_prior
+  expect_warning(
+    stancode(y ~ x1 + (1|g), dat, prior = bprior),
+    "global prior 'R2D2\\(\\)' of class 'b' will not be used"
+  )
+
+  # a global prior without a special prior is not used
+  bprior <- prior(normal(0, 5)) + own_prior
+  expect_warning(
+    stancode(y ~ x1, dat, prior = bprior),
+    "global prior 'normal\\(0, 5\\)' of class 'b' will not be used"
   )
 })
 

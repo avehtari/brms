@@ -25,7 +25,7 @@ test_that("SDs of special priors are named after the included coefficients", {
   expect_true(all(c("sdb_x1", "sdb_x3") %in% sdb_names))
   expect_false("sdb_x2" %in% sdb_names)
 
-  # all special effects are excluded: there is no 'sdbsp'
+  # there is no 'sdbsp' if all coefficients of 'bsp' are excluded
   out <- rename_sp(bframe_mu, pars = pars, prior = prior)
   sp_names <- unlist(lapply(out, function(x) x$fnames))
   expect_false(any(grepl("^sdbsp", sp_names)))

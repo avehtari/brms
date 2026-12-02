@@ -1366,7 +1366,8 @@ validate_prior <- function(prior, formula, data, family = gaussian(),
     class(ls) <- "data.frame"
     prior_sub_coef <- subset2(prior, ls = ls)
     prior_sub_coef <- prior_sub_coef[nzchar(prior_sub_coef$coef), ]
-    if (nrow(prior_sub_coef) && all(nzchar(prior_sub_coef$prior))) {
+    if (nrow(prior_sub_coef) && all(nzchar(prior_sub_coef$prior)) &&
+        !is_main_special_prior(prior, i)) {
       warning2(
         "The global prior '", prior$prior[i], "' of class '", prior$class[i],
         "' will not be used in the model as all related coefficients have ",
@@ -1565,20 +1566,20 @@ validate_special_prior.btl <- function(x, prior, allow_autoscale = TRUE, ...) {
                 "allowed when using special priors.")
         }
       }
-      # coefficients of class 'b' with their own prior are excluded
-      # from the special prior (see special_prior_excluded)
       coef_indices <- which(
         find_rows(prior, class = sc, ls = px) &
           !find_rows(prior, class = sc, group = "", coef = "")
       )
       coef_priors <- prior$prior[coef_indices]
-      if (sc != "b" && any(nzchar(coef_priors))) {
-        stop2(
-          "Defining separate priors for single coefficients or groups is not ",
-          "allowed when using special priors for the whole class."
-        )
-      }
-      if (sc == "b" && any(nzchar(coef_priors))) {
+      if (any(nzchar(coef_priors))) {
+        if (sc != "b") {
+          stop2(
+            "Defining separate priors for single coefficients or groups is ",
+            "not allowed when using special priors for the whole class."
+          )
+        }
+        # coefficients of class 'b' can have their own prior, which excludes
+        # them from the special prior (see special_prior_excluded)
         if (any(is_special_prior(coef_priors))) {
           stop2("Special priors cannot be set on single coefficients.")
         }
@@ -1597,6 +1598,14 @@ validate_special_prior.btl <- function(x, prior, allow_autoscale = TRUE, ...) {
   special_names <- unique(ufrom_list(special, "name"))
   if (length(special_names) > 1L) {
     stop2("Currently only one special prior per formula is allowed.")
+  }
+  if (identical(names(special), "b")) {
+    # the special prior must apply to at least one coefficient
+    coef_b <- special_prior_coef_b(x)
+    if (all(special_prior_excluded(prior, x, coef_b))) {
+      stop2("The special prior of class 'b' applies to no coefficient, ",
+            "as all coefficients have their own prior.")
+    }
   }
   prefix <- combine_prefix(px, keep_mu = TRUE)
   attributes(prior)$special[[prefix]] <- special
@@ -2410,24 +2419,18 @@ special_prior_coef_b <- function(bframe) {
   )
 }
 
-# number of coefficients of class 'b' to which the special prior applies
-# @param bframe a 'bframel' object
-# @param prior a brmsprior object
-special_prior_nb <- function(bframe, prior) {
-  coef <- special_prior_coef_b(bframe)
-  sum(!special_prior_excluded(prior, bframe, coef))
-}
-
-# stop if the special prior applies only to class 'b'
-# and all coefficients of class 'b' have their own prior
-check_special_prior_nb <- function(bframe, prior) {
-  prefix <- combine_prefix(bframe, keep_mu = TRUE)
-  classes <- names(attr(prior, "special")[[prefix]])
-  if (identical(classes, "b") && special_prior_nb(bframe, prior) == 0L) {
-    stop2("The special prior of class 'b' applies to no coefficient, ",
-          "as all coefficients have their own prior.")
+# is the prior the main special prior of more than one parameter class?
+# the arguments of such a prior also define the prior of the other classes
+# @param prior a brmsprior object with attribute 'special'
+# @param i index of a row of 'prior'
+# @return TRUE or FALSE
+is_main_special_prior <- function(prior, i) {
+  if (!is_special_prior(prior$prior[i])) {
+    return(FALSE)
   }
-  invisible(TRUE)
+  prefix <- combine_prefix(prior[i, ], keep_mu = TRUE)
+  special <- attr(prior, "special")[[prefix]]
+  length(special) > 1L && isTRUE(special[[prior$class[i]]]$main)
 }
 
 #' Constant priors in \pkg{brms}
