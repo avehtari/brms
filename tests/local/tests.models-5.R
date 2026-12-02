@@ -417,7 +417,7 @@ test_that("projpred latent projection supports families with trials",
   }
 
   # binomial with cens() and trunc()
-  dat$c_bin <- as.numeric(dat$y_bin >= 15)
+  dat$c_bin <- as.numeric(dat$y_bin > 15)
   dat$y_bin15 <- pmin(dat$y_bin, 15)
   fit_cens <- brm(y_bin15 | trials(n_bb) + cens(c_bin) ~ x1 + x2 + x3,
                   data = dat, family = binomial(), refresh = 0)
@@ -430,10 +430,9 @@ test_that("projpred latent projection supports families with trials",
                              info = "binomial trunc")
   expect_equal(attr(out$ref$family$latent_ll_oscale, "trunc_bounds")$ub, 15)
   # draws of rejection sampling without a valid try are rounded to the bound
-  expect_true(all(out$ppd <= 15))
+  expect_true(all(out$ppd <= 15 & out$ppd == round(out$ppd)))
 
-  # the K-fold reference models of a binomial model use the number of trials
-  # of the full fit
+  # a K-fold reference model of a binomial model has the brms functions
   fit_bin <- fits$binomial
   fit_fold <- update(fit_bin, newdata = dat[-(1:20), ], refresh = 0)
   ref_fold <- projpred::get_refmodel(fit_bin, latent = TRUE)$cvrefbuilder(
@@ -581,7 +580,7 @@ test_that("projpred latent projection warns or stops for unsupported models",
   expect_error(
     projpred::get_refmodel(fit_tr, latent = TRUE,
                            latent_ilink = function(...) NULL),
-    "are not used if some of these functions are passed", fixed = TRUE
+    "if you pass some of them", fixed = TRUE
   )
 }))
 
@@ -882,19 +881,16 @@ test_that("projpred latent projection warns for 'se'", suppressWarnings({
   expect_false(any(grepl("not yet implemented in brms", w, fixed = TRUE)))
 }))
 
-test_that("projpred latent projection warns for binomial 'trunc'",
+test_that("projpred latent projection uses brms functions for binomial 'trunc'",
           suppressWarnings({
   set.seed(1234)
-  N <- 100
-  dat <- data.frame(x1 = rnorm(N))
-  dat$y_bin <- rbinom(N, 1, plogis(dat$x1))
-  # the projpred functions for binomial models ignore truncation
-  fit_bin <- brm(y_bin | trials(1) + trunc(ub = 1) ~ x1, data = dat,
-                 family = binomial(), refresh = 0)
-  expect_warning(
-    projpred::get_refmodel(fit_bin, latent = TRUE),
-    "'trunc' in family 'binomial'", fixed = TRUE
-  )
+  dat <- sim_latent_data()
+  # the projpred functions for binomial models ignore truncation, so brms
+  # defines the functions also with one trial per observation
+  fit_bin <- brm(y_bern | trials(1) + trunc(ub = 1) ~ x1 + x2 + x3,
+                 data = dat, family = binomial(), refresh = 0)
+  out <- check_latent_oscale(fit_bin, trials = 1, info = "binomial trunc")
+  expect_equal(attr(out$ref$family$latent_ll_oscale, "trunc_bounds")$ub, 1)
 }))
 
 test_that("projpred methods can be run with monotonic terms",
