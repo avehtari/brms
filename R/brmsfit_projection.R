@@ -89,6 +89,21 @@
 #'   the submodel, it stores only the LOO without validated search and names
 #'   the reason in a message.
 #'
+#'   For LOO-CV, the print of the validated elpd also shows the search
+#'   overfit: the elpd without validated search minus the validated elpd,
+#'   with its SE. For a subsample, the print also shows the subsampling SE.
+#'   The search overfit shows how much the selection of the predictor terms
+#'   overfits the data. If \code{x} has the LOO-CV results of the submodels
+#'   along the full-data predictor ranking (element
+#'   \code{summaries_fulldata_rk}, from a \pkg{projpred} version that
+#'   computes them), the elpd without validated search is from these
+#'   results. Then both elpd values use the same projections in each fold,
+#'   and the search overfit is zero where all folds select the same terms.
+#'   Otherwise, the elpd without validated search is the LOO that
+#'   \code{loo(fit, validated = FALSE)} returns. The two LOO computations then
+#'   use different projections, so the search overfit is not zero without
+#'   selection. The value for \code{nterms = 0} shows this difference.
+#'
 #'   \code{as_brmsfit} cannot check two conditions of the validated elpd.
 #'   \code{cv_varsel} must run with the option
 #'   \code{projpred.mlvl_pred_new = FALSE} (the default). With a custom
@@ -100,6 +115,8 @@
 #'   \code{loo} returns the stored \code{"loo"} criterion. If there is no
 #'   \code{"loo"} criterion, \code{loo} returns the LOO without validated
 #'   search and gives a message that names the validated criterion.
+#'   \code{loo(fit, validated = FALSE)} returns the LOO without validated
+#'   search.
 #'   \code{model_weights} with \code{weights = "loo"} and
 #'   \code{add_criterion} with \code{"loo"} use the result of \code{loo}.
 #'   \code{loo_subsample} and \code{kfold} return the stored
@@ -549,14 +566,20 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
       if (!is.null(loo_val)) {
         fit_sub$criteria[[val$criterion]] <- loo_val
         loo_validated <- TRUE
-        if (val$criterion != "loo") {
+        # loo(validated = FALSE), and loo() without a 'loo' criterion, give
+        # the LOO without validated search with these Pareto k warnings
+        fit_sub$projpred$loo <- loo_is
+        fit_sub$projpred$loo_warnings <- ulapply(warns, conditionMessage)
+        if (val$criterion == "loo") {
+          if (!is.null(loo_is$psis_object)) {
+            # the 'loo' criterion holds the same importance-sampling object
+            fit_sub$projpred$loo["psis_object"] <- list(NULL)
+          }
+        } else {
           # as a brmsfit after add_criterion() with only this criterion: no
           # 'loo' criterion, so that loo_compare() does not use the LOO
           # without validated search; loo() returns that LOO with a message
           fit_sub$criteria$loo <- NULL
-          fit_sub$projpred$loo <- loo_is
-          # loo() gives these Pareto k warnings with this LOO
-          fit_sub$projpred$loo_warnings <- ulapply(warns, conditionMessage)
           cmp <- if (val$criterion == "kfold") {
             "loo_compare(..., criterion = \"kfold\")"
           } else {
@@ -672,6 +695,47 @@ reference_pareto_k <- function(fit_ref, idx) {
   out
 }
 
+# search overfit: the elpd without validated search minus the validated elpd,
+# with its SE (for a subsample, the difference estimator of the subsampled
+# LOO, with its subsampling SE)
+# @param elpd_nv pointwise elpd without validated search (at least for the
+#   observations 'idx')
+# @param elpd validated pointwise elpd of the observations 'idx'
+# @param idx observations of the validated elpd
+# @param d_approx approximation of the pointwise difference for all
+#   observations (only for a subsample)
+# @return a named vector with elements 'Estimate', 'SE' and, for a
+#   subsample, 'subsampling SE'
+search_overfit <- function(elpd_nv, elpd, idx, d_approx = NULL) {
+  n <- length(elpd_nv)
+  d <- elpd_nv[idx] - elpd
+  if (length(idx) == n) {
+    return(c(Estimate = sum(d), SE = sqrt(n) * stats::sd(d)))
+  }
+  # TODO: replace the loo internals with an exported loo function
+  est <- loo:::srs_diff_est(y_approx = d_approx, y = d, y_idx = idx)
+  c(Estimate = est$y_hat, SE = sqrt(est$hat_v_y),
+    "subsampling SE" = sqrt(est$v_y_hat))
+}
+
+# pointwise elpd without validated search for the search overfit: the LOO-CV
+# of projpred along the full-data predictor ranking (from the folds of the
+# validated search) if the vsel object has it, otherwise the LOO of the
+# submodel without validated search ('loo_is')
+# @param sub_lppd function that gives the response-scale lppd of a summary
+# @return a list with elements 'elpd' (all observations; for projpred's
+#   results, NA outside the validated observations) and 'from_vsel'
+overfit_nonvalidated_elpd <- function(vsel, loo_is, nterms, idx, sub_lppd) {
+  fd <- vsel$summaries_fulldata_rk$sub[[nterms + 1]]
+  if (!is.null(fd)) {
+    elpd_fd <- sub_lppd(fd)
+    if (length(elpd_fd) == nrow(loo_is$pointwise) && !anyNA(elpd_fd[idx])) {
+      return(list(elpd = elpd_fd, from_vsel = TRUE))
+    }
+  }
+  list(elpd = loo_is$pointwise[, "elpd_loo"], from_vsel = FALSE)
+}
+
 # LOO, subsampled LOO or K-fold object with the validated pointwise elpd of
 # a submodel from a projpred vsel object, or NULL (with a message)
 # @param val output of validated_info()
@@ -755,6 +819,12 @@ projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
     attr(out, "ndraws_prj") <- nrow(ll)
     attr(out, "cv_method") <- vsel$cv_method
     attr(out, "nterms") <- nterms
+    # with projpred's results, which exist only for the subsample, the
+    # difference has no approximation
+    nv <- overfit_nonvalidated_elpd(vsel, loo_is, nterms, idx, sub_lppd)
+    d_approx <- if (nv$from_vsel) rep(0, n) else nv$elpd - approx
+    attr(out, "search_overfit") <- search_overfit(nv$elpd, elpd, idx,
+                                                  d_approx = d_approx)
     return(out)
   }
   pareto_k <- reference_pareto_k(fit_ref, idx)
@@ -777,6 +847,8 @@ projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
   attr(out, "cv_method") <- vsel$cv_method
   attr(out, "nterms") <- nterms
   attr(out, "yhash") <- attr(loo_is, "yhash")
+  nv <- overfit_nonvalidated_elpd(vsel, loo_is, nterms, idx, sub_lppd)
+  attr(out, "search_overfit") <- search_overfit(nv$elpd, elpd, idx)
   out
 }
 
@@ -825,7 +897,8 @@ projection_kfold_validated <- function(elpd, lpd, vsel, fit_ref, loo_is, nterms,
 # @param cv name of the cross-validation method
 # @param obs text about the observations
 # @param sfx suffix of p_loo or p_kfold
-print_projpred_loo_header <- function(x, cv, obs, sfx) {
+# @param digits digits of the search overfit
+print_projpred_loo_header <- function(x, cv, obs, sfx, digits = 1) {
   cat(paste0(
     "\nCross-validated elpd from projpred (", cv, " with validated search, ",
     "submodel size ", attr(x, "nterms"), ").\n",
@@ -833,6 +906,17 @@ print_projpred_loo_header <- function(x, cv, obs, sfx) {
     " projected draws.\n",
     "The elpd includes the selection of the predictor terms.\n"
   ))
+  overfit <- attr(x, "search_overfit")
+  if (!is.null(overfit)) {
+    fmt <- function(v) format(round(v, digits), nsmall = digits)
+    ss_se <- overfit["subsampling SE"]
+    cat(paste0(
+      "Search overfit (elpd without validated search minus validated ",
+      "elpd): ", fmt(overfit[["Estimate"]]), " (SE ", fmt(overfit[["SE"]]),
+      str_if(!is.na(ss_se), paste0(", subsampling SE ", fmt(ss_se))),
+      ").\n"
+    ))
+  }
   invisible(x)
 }
 
@@ -842,7 +926,8 @@ print.projpred_loo <- function(x, digits = 1, ...) {
   cv <- if (is_kfold) paste0(attr(x, "K"), "-fold CV") else "LOO-CV"
   sfx <- if (is_kfold) "kfold" else "loo"
   print_projpred_loo_header(
-    x, cv = cv, obs = paste(nrow(x$pointwise), "observations"), sfx = sfx
+    x, cv = cv, obs = paste(nrow(x$pointwise), "observations"), sfx = sfx,
+    digits = digits
   )
   cat("\n")
   print(round(x$estimates, digits))
@@ -868,7 +953,8 @@ print.projpred_loo_ss <- function(x, digits = 1, ...) {
   obs <- paste(nrow(x$pointwise), "of",
                length(x$loo_subsampling$elpd_loo_approx),
                "observations in the subsample")
-  print_projpred_loo_header(x, cv = "LOO-CV", obs = obs, sfx = "loo")
+  print_projpred_loo_header(x, cv = "LOO-CV", obs = obs, sfx = "loo",
+                            digits = digits)
   cat(paste0(
     "The MCSE is from the LOO without validated search; the Pareto k ",
     "values are from the reference PSIS-LOO weights (", attr(x, "dims")[1],
@@ -1418,13 +1504,40 @@ projection_stored_loo <- function(x, save_psis = FALSE) {
   out
 }
 
+# the LOO without validated search of a brmsfit_projection
+# @return with a validated elpd, the stored LOO without validated search,
+#   with the stored Pareto k warnings at each call (as
+#   projection_stored_loo()); without a validated elpd, the 'loo' criterion
+#   (as_brmsfit() gave its warnings)
+projection_nonvalidated_loo <- function(x) {
+  out <- x$projpred[["loo"]]
+  if (is.null(out)) {
+    out <- x$criteria[["loo"]]
+    if (is.null(out) || inherits(out, "projpred_loo")) {
+      stop2("No stored LOO without validated search. Run as_brmsfit() ",
+            "again with 'loo = TRUE'.")
+    }
+    return(out)
+  }
+  if ("psis_object" %in% names(out) && is.null(out$psis_object)) {
+    # the 'loo' criterion holds the importance-sampling object
+    out["psis_object"] <- list(x$criteria[["loo"]]$psis_object)
+  }
+  for (w in x$projpred$loo_warnings) {
+    warning2(w)
+  }
+  out
+}
+
 # loo() returns the stored LOO object, with its importance-sampling object,
 # so that loo_predict(), loo_epred(), loo_linpred() and the LOO-PIT (which
-# call loo(save_psis = TRUE)) use the reference ratios
+# call loo(save_psis = TRUE)) use the reference ratios; 'validated = FALSE'
+# returns the LOO without validated search
 #' @export
 loo.brmsfit_projection <- function(x, ..., save_psis = FALSE,
                                    moment_match = FALSE, reloo = FALSE,
-                                   newdata = NULL, resp = NULL) {
+                                   newdata = NULL, resp = NULL,
+                                   validated = TRUE) {
   dots <- list(...)
   if (any(ulapply(dots, is.brmsfit))) {
     stop2("loo() of a 'brmsfit_projection' takes one model; use ",
@@ -1442,7 +1555,12 @@ loo.brmsfit_projection <- function(x, ..., save_psis = FALSE,
       "loo() with 'ndraws' or 'draw_ids' (the stored LOO uses all draws)"
     )
   }
-  out <- projection_stored_loo(x, save_psis = save_psis)
+  validated <- as_one_logical(validated)
+  if (validated) {
+    out <- projection_stored_loo(x, save_psis = save_psis)
+  } else {
+    out <- projection_nonvalidated_loo(x)
+  }
   if (isTRUE(save_psis) && is.null(out$psis_object)) {
     stop2("The stored LOO uses standard importance sampling (few draws), ",
           "so loo_predict(), loo_epred(), loo_linpred() and the LOO-PIT ",
