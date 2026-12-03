@@ -98,8 +98,10 @@ The \code{extract_model_data} function used internally by
   zero-inflated families), and \code{trials} (with the same number of
   trials for all observations; predictions for new data with another
   number of trials give an error). For \code{binomial} models with one
-  trial per observation and without \code{cens} and \code{trunc},
-  \pkg{projpred} defines the functions instead. For other families and
+  trial per observation and without \code{cens} and \code{trunc}, and for
+  \code{poisson} and \code{bernoulli} models without addition terms,
+  \pkg{projpred} defines the functions instead (for \code{bernoulli}, if
+  the installed \pkg{projpred} version has them). For other families and
   addition terms, \pkg{brms} gives a warning, and the response-scale
   results are \code{NA} or not valid. For \code{binomial} models, it gives
   an error instead, unless the user passes all of \code{latent_ilink},
