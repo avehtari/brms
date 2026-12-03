@@ -850,10 +850,13 @@ print.projpred_loo <- function(x, digits = 1, ...) {
   if (length(pareto_k)) {
     S <- attr(x, "dims")[1]
     k_threshold <- min(posterior::ps_khat_threshold(S), 0.7)
-    cat(paste0(
-      "\n", sum(pareto_k > k_threshold), " Pareto k values of the reference ",
-      "PSIS-LOO weights (", S, " draws) are > ", round(k_threshold, 2), ".\n"
-    ))
+    n_high <- sum(pareto_k > k_threshold, na.rm = TRUE)
+    if (n_high > 0) {
+      cat(paste0(
+        "\n", n_high, " Pareto k values of the reference ",
+        "PSIS-LOO weights (", S, " draws) are > ", round(k_threshold, 2), ".\n"
+      ))
+    }
   }
   invisible(x)
 }
