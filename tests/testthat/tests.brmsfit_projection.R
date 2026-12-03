@@ -367,8 +367,22 @@ test_that("as_brmsfit() of a vsel stores the validated LOO", {
       vs_fd$summaries_fulldata_path$sub[[k]]$lppd + 0.5
   }
   fit_fd <- SW(as_brmsfit(vs_fd, nterms = 2, ndraws = 100))
-  expect_equal(attr(SW(loo(fit_fd)), "search_overfit"),
-               c(Estimate = 0.5 * n, SE = 0))
+  lo_fd <- SW(loo(fit_fd))
+  expect_equal(attr(lo_fd, "search_overfit"), c(Estimate = 0.5 * n, SE = 0))
+  # the print names the source and has fixed decimals (20.0, not 20)
+  expect_true(any(grepl(paste0(
+    "Search overfit (LOO-CV along the full-data predictor ranking minus ",
+    "validated elpd): 20.0 (SE 0.0)."
+  ), capture.output(print(lo_fd)), fixed = TRUE)))
+  expect_true(any(grepl("Search overfit (elpd without validated search",
+                        pr, fixed = TRUE)))
+  # projpred's results with NA for a validated observation: the LOO without
+  # validated search, with a message
+  vs_fd$summaries_fulldata_path$sub[[3]]$lppd[1] <- NA
+  expect_message(fit_fd_na <- SW(as_brmsfit(vs_fd, nterms = 2, ndraws = 100)),
+                 "uses the LOO without validated search")
+  expect_equal(attr(SW(loo(fit_fd_na)), "search_overfit"), overfit)
+  expect_false(attr(SW(loo(fit_fd_na)), "search_overfit_fulldata_path"))
   # with standard importance sampling (few draws), the stored copy is the
   # whole LOO object
   fit_sis <- SW(SM(as_brmsfit(vs_val, nterms = 2, ndraws = 20)))
@@ -551,6 +565,9 @@ test_that("as_brmsfit() of a subsampled vsel stores 'loo_subsample'", {
                  ss$estimates["elpd_loo", "Estimate"])
   expect_equal(names(overfit), c("Estimate", "SE", "subsampling SE"))
   expect_true(all(is.finite(overfit)))
+  # the approximation error of the difference is that of the validated elpd
+  expect_equal(overfit[["subsampling SE"]],
+               ss$estimates["elpd_loo", "subsampling SE"])
   expect_true(any(grepl("Search overfit .* subsampling SE", pr_ss)))
   # with projpred's LOO-CV along the full-data predictor ranking (only for
   # the subsample; here the validated results plus 0.5), the estimate is the
@@ -558,8 +575,9 @@ test_that("as_brmsfit() of a subsampled vsel stores 'loo_subsample'", {
   vs_ss_fd <- vs_ss
   vs_ss_fd$summaries_fulldata_path <- vs_ss$summaries
   for (k in seq_along(vs_ss_fd$summaries_fulldata_path$sub)) {
-    vs_ss_fd$summaries_fulldata_path$sub[[k]]$lppd <-
-      vs_ss_fd$summaries_fulldata_path$sub[[k]]$lppd + 0.5
+    lppd_k <- vs_ss_fd$summaries_fulldata_path$sub[[k]]$lppd + 0.5
+    lppd_k[-vs_ss$loo_inds] <- NA
+    vs_ss_fd$summaries_fulldata_path$sub[[k]]$lppd <- lppd_k
   }
   fit_ss_fd <- SW(SM(as_brmsfit(vs_ss_fd, nterms = 2, ndraws = 100)))
   overfit_fd <- attr(fit_ss_fd$criteria$loo_subsample, "search_overfit")
