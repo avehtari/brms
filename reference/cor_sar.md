@@ -67,31 +67,31 @@ fit2 <- brm(CRIME ~ INC + HOVAL, data = COL.OLD,
 #> Compiling Stan program...
 #> Start sampling
 summary(fit2)
-#>     -0.96      0.40    -1.77    -0.21 1.00     1427     1525
-#> HOVAL        -0.30      0.10    -0.49    -0.10 1.00     1838     1456
+#> 0.94      0.39    -1.71    -0.21 1.00     1633     1409
+#> HOVAL        -0.30      0.10    -0.49    -0.10 1.00     1910      866
 #> 
 #> Further Distributional Parameters:
 #>       Estimate Est.Error l-95% CI u-95% CI Rhat Bulk_ESS Tail_ESS
-#> sigma    10.43      1.19     8.40    13.02 1.00     1764     1210
+#> sigma    10.39      1.18     8.41    13.06 1.00     1768     1395
 #> 
 #> Draws were sampled using sampling(NUTS). For each parameter, Bulk_ESS
 #> and Tail_ESS are effective sample size measures, and Rhat is the potential
 #> scale reduction factor on split chains (at convergence, Rhat = 1).
-#> n: 1800 / 2000 [ 90%]  (Sampling)
-#> Chain 2: Iteration: 1400 / 2000 [ 70%]  (Sampling)
+#> n: 1600 / 2000 [ 80%]  (Sampling)
+#> Chain 2: Iteration: 1600 / 2000 [ 80%]  (Sampling)
+#> Chain 1: Iteration: 1800 / 2000 [ 90%]  (Sampling)
+#> Chain 2: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 1: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 1: 
-#> Chain 1:  Elapsed Time: 0.182 seconds (Warm-up)
-#> Chain 1:                0.123 seconds (Sampling)
-#> Chain 1:                0.305 seconds (Total)
+#> Chain 1:  Elapsed Time: 0.401 seconds (Warm-up)
+#> Chain 1:                0.266 seconds (Sampling)
+#> Chain 1:                0.667 seconds (Total)
 #> Chain 1: 
-#> Chain 2: Iteration: 1600 / 2000 [ 80%]  (Sampling)
-#> Chain 2: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 2: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 2: 
-#> Chain 2:  Elapsed Time: 0.203 seconds (Warm-up)
-#> Chain 2:                0.112 seconds (Sampling)
-#> Chain 2:                0.315 seconds (Total)
+#> Chain 2:  Elapsed Time: 0.39 seconds (Warm-up)
+#> Chain 2:                0.257 seconds (Sampling)
+#> Chain 2:                0.647 seconds (Total)
 #> Chain 2: 
 plot(fit2)
 

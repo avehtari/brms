@@ -13,15 +13,14 @@
 <!-- mathjax math --><script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@4.0.0/tex-mml-chtml.js" integrity="sha256-qoRlVrS5NAnXSSSiMfFXwK8C9obG11Iybe4h2+bQYR4=" crossorigin="anonymous">
   </script><script src="lightswitch.js"></script><script src="deps/jquery-3.6.0/jquery-3.6.0.min.js"></script><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
 <link href="deps/bootstrap-5.3.8/bootstrap.min.css" rel="stylesheet">
-<script src="deps/bootstrap-5.3.8/bootstrap.bundle.min.js"></script><link href="deps/Source_Sans_3-0.4.10/font.css" rel="stylesheet">
-<link href="deps/Source_Code_Pro-0.4.10/font.css" rel="stylesheet">
+<script src="deps/bootstrap-5.3.8/bootstrap.bundle.min.js"></script><link href="deps/Source_Sans_3-0.5.0/font.css" rel="stylesheet">
+<link href="deps/Source_Code_Pro-0.5.0/font.css" rel="stylesheet">
 <link href="deps/font-awesome-6.5.2/css/all.min.css" rel="stylesheet">
 <link href="deps/font-awesome-6.5.2/css/v4-shims.min.css" rel="stylesheet">
 <script src="deps/headroom-0.11.0/headroom.min.js"></script><script src="deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="deps/search-1.0.0/fuse.min.js"></script><script src="deps/search-1.0.0/mark.min.js"></script><!-- Font Awesome 7.0.1 for Bluesky icon --><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.0.1/css/all.min.css" referrerpolicy="no-referrer">
 <!-- pkgdown --><script src="pkgdown.js"></script><meta property="og:title" content="Bayesian Regression Models using Stan">
 <meta name="description" content="Fit Bayesian generalized (non-)linear multivariate multilevel models using Stan for full Bayesian inference. A wide range of distributions and link functions are supported, allowing users to fit -- among others -- linear, robust linear, count data, survival, response times, ordinal, zero-inflated, hurdle, and even self-defined mixture models all in a multilevel context. Further modeling options include both theory-driven and data-driven non-linear terms, auto-correlation structures, censoring and truncation, meta-analytic standard errors, and quite a few more. In addition, all parameters of the response distribution can be predicted in order to perform distributional regression. Prior specifications are flexible and explicitly encourage users to apply prior distributions that actually reflect their prior knowledge. Models can easily be evaluated and compared using several methods assessing posterior or prior predictions. References: Bürkner (2017) &lt;doi:10.18637/jss.v080.i01&gt;; Bürkner (2018) &lt;doi:10.32614/RJ-2018-017&gt;; Bürkner (2021) &lt;doi:10.18637/jss.v100.i05&gt;; Carpenter et al. (2017) &lt;doi:10.18637/jss.v076.i01&gt;.">
 <meta property="og:description" content="Fit Bayesian generalized (non-)linear multivariate multilevel models using Stan for full Bayesian inference. A wide range of distributions and link functions are supported, allowing users to fit -- among others -- linear, robust linear, count data, survival, response times, ordinal, zero-inflated, hurdle, and even self-defined mixture models all in a multilevel context. Further modeling options include both theory-driven and data-driven non-linear terms, auto-correlation structures, censoring and truncation, meta-analytic standard errors, and quite a few more. In addition, all parameters of the response distribution can be predicted in order to perform distributional regression. Prior specifications are flexible and explicitly encourage users to apply prior distributions that actually reflect their prior knowledge. Models can easily be evaluated and compared using several methods assessing posterior or prior predictions. References: Bürkner (2017) &lt;doi:10.18637/jss.v080.i01&gt;; Bürkner (2018) &lt;doi:10.32614/RJ-2018-017&gt;; Bürkner (2021) &lt;doi:10.18637/jss.v100.i05&gt;; Carpenter et al. (2017) &lt;doi:10.18637/jss.v076.i01&gt;.">
-<meta property="og:image" content="https://paulbuerkner.com/brms/logo.svg">
 </head>
 <body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
@@ -38,7 +37,7 @@
       brms
     </a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Released version">2.23.2</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Released version">2.24.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -92,10 +91,8 @@
 <div class="row">
   <main id="main" class="col-md-9">
 <div class="section level1">
-<div class="page-header">
-<img src="logo.svg" class="logo" alt=""><h1 id="brms">brms<a class="anchor" aria-label="anchor" href="#brms"></a>
-</h1>
-</div>
+<div class="page-header"><h1 id="brms">brms<a class="anchor" aria-label="anchor" href="#brms"></a>
+</h1></div>
 <p><a href="https://github.com/paul-buerkner/brms/actions" class="external-link"><img src="https://github.com/paul-buerkner/brms/workflows/R-CMD-check/badge.svg" alt="R-CMD-check"></a> <a href="https://app.codecov.io/github/paul-buerkner/brms?branch=master" class="external-link"><img src="https://codecov.io/github/paul-buerkner/brms/coverage.svg?branch=master" alt="Coverage Status"></a> <a href="https://cran.r-project.org/package=brms" class="external-link"><img src="https://www.r-pkg.org/badges/version/brms" alt="CRAN Version"></a> <a href="https://CRAN.R-project.org/package=brms" class="external-link"><img src="https://cranlogs.r-pkg.org/badges/brms?color=brightgreen" alt="Downloads"></a></p>
 <div class="section level2">
 <h2 id="overview">Overview<a class="anchor" aria-label="anchor" href="#overview"></a>
@@ -109,7 +106,7 @@
 <li>
 <a href="https://doi.org/10.18637/jss.v080.i01" class="external-link">Introduction to brms</a> (Journal of Statistical Software)</li>
 <li>
-<a href="https://journal.r-project.org/archive/2018/RJ-2018-017/index.html" class="external-link">Advanced multilevel modeling with brms</a> (The R Journal)</li>
+<a href="https://journal.r-project.org/articles/RJ-2018-017/index.html" class="external-link">Advanced multilevel modeling with brms</a> (The R Journal)</li>
 <li>
 <a href="https://paulbuerkner.com/brms/">Website</a> (Website of brms with documentation and vignettes)</li>
 <li>
@@ -284,7 +281,7 @@
 <div class="section level3">
 <h3 id="can-i-avoid-compiling-models">Can I avoid compiling models?<a class="anchor" aria-label="anchor" href="#can-i-avoid-compiling-models"></a>
 </h3>
-<p>When you fit your model for the first time with brms, there is currently no way to avoid compilation. However, if you have already fitted your model and want to run it again, for instance with more draws, you can do this without recompilation by using the <code>update</code> method. For more details see <code><a href="reference/update.brmsfit.html">help("update.brmsfit")</a></code>.</p>
+<p>With <code>backend = "stanli"</code>, models run without a compilation step or a C++ toolchain (see <code><a href="reference/brm.html">help("brm")</a></code>). With the rstan and cmdstanr backends, a model is compiled the first time you fit it. If you have already fitted your model and want to run it again, for instance with more draws, you can do this without recompilation by using the <code>update</code> method. For more details see <code><a href="reference/update.brmsfit.html">help("update.brmsfit")</a></code>.</p>
 </div>
 <div class="section level3">
 <h3 id="what-is-the-difference-between-brms-and-rstanarm">What is the difference between brms and rstanarm?<a class="anchor" aria-label="anchor" href="#what-is-the-difference-between-brms-and-rstanarm"></a>

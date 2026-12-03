@@ -56,8 +56,8 @@ fit1 <- brm(rating ~ treat + period + carry,
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 1).
 #> Chain 1: 
-#> Chain 1: Gradient evaluation took 9.8e-05 seconds
-#> Chain 1: 1000 transitions using 10 leapfrog steps per transition would take 0.98 seconds.
+#> Chain 1: Gradient evaluation took 0.000114 seconds
+#> Chain 1: 1000 transitions using 10 leapfrog steps per transition would take 1.14 seconds.
 #> Chain 1: Adjust your expectations accordingly!
 #> Chain 1: 
 #> Chain 1: 
@@ -74,15 +74,15 @@ fit1 <- brm(rating ~ treat + period + carry,
 #> Chain 1: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 1: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 1: 
-#> Chain 1:  Elapsed Time: 0.699 seconds (Warm-up)
-#> Chain 1:                0.66 seconds (Sampling)
-#> Chain 1:                1.359 seconds (Total)
+#> Chain 1:  Elapsed Time: 0.889 seconds (Warm-up)
+#> Chain 1:                0.795 seconds (Sampling)
+#> Chain 1:                1.684 seconds (Total)
 #> Chain 1: 
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 2).
 #> Chain 2: 
-#> Chain 2: Gradient evaluation took 8.6e-05 seconds
-#> Chain 2: 1000 transitions using 10 leapfrog steps per transition would take 0.86 seconds.
+#> Chain 2: Gradient evaluation took 0.000115 seconds
+#> Chain 2: 1000 transitions using 10 leapfrog steps per transition would take 1.15 seconds.
 #> Chain 2: Adjust your expectations accordingly!
 #> Chain 2: 
 #> Chain 2: 
@@ -99,15 +99,15 @@ fit1 <- brm(rating ~ treat + period + carry,
 #> Chain 2: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 2: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 2: 
-#> Chain 2:  Elapsed Time: 0.695 seconds (Warm-up)
-#> Chain 2:                0.645 seconds (Sampling)
-#> Chain 2:                1.34 seconds (Total)
+#> Chain 2:  Elapsed Time: 0.834 seconds (Warm-up)
+#> Chain 2:                0.728 seconds (Sampling)
+#> Chain 2:                1.562 seconds (Total)
 #> Chain 2: 
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 3).
 #> Chain 3: 
-#> Chain 3: Gradient evaluation took 8.4e-05 seconds
-#> Chain 3: 1000 transitions using 10 leapfrog steps per transition would take 0.84 seconds.
+#> Chain 3: Gradient evaluation took 0.000147 seconds
+#> Chain 3: 1000 transitions using 10 leapfrog steps per transition would take 1.47 seconds.
 #> Chain 3: Adjust your expectations accordingly!
 #> Chain 3: 
 #> Chain 3: 
@@ -124,15 +124,15 @@ fit1 <- brm(rating ~ treat + period + carry,
 #> Chain 3: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 3: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 3: 
-#> Chain 3:  Elapsed Time: 0.69 seconds (Warm-up)
-#> Chain 3:                0.599 seconds (Sampling)
-#> Chain 3:                1.289 seconds (Total)
+#> Chain 3:  Elapsed Time: 0.853 seconds (Warm-up)
+#> Chain 3:                0.888 seconds (Sampling)
+#> Chain 3:                1.741 seconds (Total)
 #> Chain 3: 
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 4).
 #> Chain 4: 
-#> Chain 4: Gradient evaluation took 8e-05 seconds
-#> Chain 4: 1000 transitions using 10 leapfrog steps per transition would take 0.8 seconds.
+#> Chain 4: Gradient evaluation took 0.000108 seconds
+#> Chain 4: 1000 transitions using 10 leapfrog steps per transition would take 1.08 seconds.
 #> Chain 4: Adjust your expectations accordingly!
 #> Chain 4: 
 #> Chain 4: 
@@ -149,9 +149,9 @@ fit1 <- brm(rating ~ treat + period + carry,
 #> Chain 4: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 4: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 4: 
-#> Chain 4:  Elapsed Time: 0.676 seconds (Warm-up)
-#> Chain 4:                0.619 seconds (Sampling)
-#> Chain 4:                1.295 seconds (Total)
+#> Chain 4:  Elapsed Time: 0.827 seconds (Warm-up)
+#> Chain 4:                0.771 seconds (Sampling)
+#> Chain 4:                1.598 seconds (Total)
 #> Chain 4: 
 summary(fit1)
 #>  Family: sratio 
@@ -163,12 +163,12 @@ summary(fit1)
 #> 
 #> Regression Coefficients:
 #>              Estimate Est.Error l-95% CI u-95% CI Rhat Bulk_ESS Tail_ESS
-#> Intercept[1]     0.55      0.09     0.38     0.73 1.00     4940     2872
-#> Intercept[2]     2.26      0.22     1.84     2.73 1.00     6163     3002
-#> Intercept[3]     1.10      0.43     0.29     1.95 1.00     5338     2942
-#> treat           -0.75      0.23    -1.21    -0.30 1.00     3269     2628
-#> period           0.21      0.17    -0.12     0.55 1.00     5756     2623
-#> carry           -0.22      0.17    -0.54     0.12 1.00     3347     2847
+#> Intercept[1]     0.55      0.09     0.37     0.73 1.00     5133     2569
+#> Intercept[2]     2.27      0.22     1.85     2.71 1.00     4248     2848
+#> Intercept[3]     1.10      0.44     0.26     2.00 1.00     5053     2837
+#> treat           -0.76      0.23    -1.21    -0.31 1.00     3625     2962
+#> period           0.21      0.17    -0.10     0.54 1.00     5379     3097
+#> carry           -0.22      0.17    -0.56     0.10 1.00     4018     3170
 #> 
 #> Further Distributional Parameters:
 #>      Estimate Est.Error l-95% CI u-95% CI Rhat Bulk_ESS Tail_ESS
@@ -191,8 +191,8 @@ fit2 <- brm(rating ~ treat + period + carry + (1|subject),
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 1).
 #> Chain 1: 
-#> Chain 1: Gradient evaluation took 0.000135 seconds
-#> Chain 1: 1000 transitions using 10 leapfrog steps per transition would take 1.35 seconds.
+#> Chain 1: Gradient evaluation took 0.000227 seconds
+#> Chain 1: 1000 transitions using 10 leapfrog steps per transition would take 2.27 seconds.
 #> Chain 1: Adjust your expectations accordingly!
 #> Chain 1: 
 #> Chain 1: 
@@ -209,15 +209,15 @@ fit2 <- brm(rating ~ treat + period + carry + (1|subject),
 #> Chain 1: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 1: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 1: 
-#> Chain 1:  Elapsed Time: 2.935 seconds (Warm-up)
-#> Chain 1:                1.818 seconds (Sampling)
-#> Chain 1:                4.753 seconds (Total)
+#> Chain 1:  Elapsed Time: 4.864 seconds (Warm-up)
+#> Chain 1:                3.022 seconds (Sampling)
+#> Chain 1:                7.886 seconds (Total)
 #> Chain 1: 
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 2).
 #> Chain 2: 
-#> Chain 2: Gradient evaluation took 0.000116 seconds
-#> Chain 2: 1000 transitions using 10 leapfrog steps per transition would take 1.16 seconds.
+#> Chain 2: Gradient evaluation took 0.000189 seconds
+#> Chain 2: 1000 transitions using 10 leapfrog steps per transition would take 1.89 seconds.
 #> Chain 2: Adjust your expectations accordingly!
 #> Chain 2: 
 #> Chain 2: 
@@ -234,15 +234,15 @@ fit2 <- brm(rating ~ treat + period + carry + (1|subject),
 #> Chain 2: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 2: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 2: 
-#> Chain 2:  Elapsed Time: 2.582 seconds (Warm-up)
-#> Chain 2:                1.725 seconds (Sampling)
-#> Chain 2:                4.307 seconds (Total)
+#> Chain 2:  Elapsed Time: 4.354 seconds (Warm-up)
+#> Chain 2:                3.025 seconds (Sampling)
+#> Chain 2:                7.379 seconds (Total)
 #> Chain 2: 
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 3).
 #> Chain 3: 
-#> Chain 3: Gradient evaluation took 0.000117 seconds
-#> Chain 3: 1000 transitions using 10 leapfrog steps per transition would take 1.17 seconds.
+#> Chain 3: Gradient evaluation took 0.000209 seconds
+#> Chain 3: 1000 transitions using 10 leapfrog steps per transition would take 2.09 seconds.
 #> Chain 3: Adjust your expectations accordingly!
 #> Chain 3: 
 #> Chain 3: 
@@ -259,15 +259,15 @@ fit2 <- brm(rating ~ treat + period + carry + (1|subject),
 #> Chain 3: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 3: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 3: 
-#> Chain 3:  Elapsed Time: 2.482 seconds (Warm-up)
-#> Chain 3:                1.796 seconds (Sampling)
-#> Chain 3:                4.278 seconds (Total)
+#> Chain 3:  Elapsed Time: 4.282 seconds (Warm-up)
+#> Chain 3:                3.025 seconds (Sampling)
+#> Chain 3:                7.307 seconds (Total)
 #> Chain 3: 
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 4).
 #> Chain 4: 
-#> Chain 4: Gradient evaluation took 0.000136 seconds
-#> Chain 4: 1000 transitions using 10 leapfrog steps per transition would take 1.36 seconds.
+#> Chain 4: Gradient evaluation took 0.000212 seconds
+#> Chain 4: 1000 transitions using 10 leapfrog steps per transition would take 2.12 seconds.
 #> Chain 4: Adjust your expectations accordingly!
 #> Chain 4: 
 #> Chain 4: 
@@ -284,9 +284,9 @@ fit2 <- brm(rating ~ treat + period + carry + (1|subject),
 #> Chain 4: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 4: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 4: 
-#> Chain 4:  Elapsed Time: 2.507 seconds (Warm-up)
-#> Chain 4:                1.802 seconds (Sampling)
-#> Chain 4:                4.309 seconds (Total)
+#> Chain 4:  Elapsed Time: 4.308 seconds (Warm-up)
+#> Chain 4:                3.06 seconds (Sampling)
+#> Chain 4:                7.368 seconds (Total)
 #> Chain 4: 
 summary(fit2)
 #>  Family: cumulative 

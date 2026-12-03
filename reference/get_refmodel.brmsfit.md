@@ -19,6 +19,7 @@ get_refmodel.brmsfit(
   dis = NULL,
   latent = FALSE,
   brms_seed = NULL,
+  cvrefbuilder = NULL,
   ...
 )
 ```
@@ -74,6 +75,19 @@ get_refmodel.brmsfit(
   reset (to the state before calling this function) upon exiting this
   function.
 
+- cvrefbuilder:
+
+  Optional function that creates the reference model for one fold of
+  \\K\\-fold cross-validation (see
+  [`init_refmodel`](https://mc-stan.org/projpred/reference/refmodel-init-get.html)
+  for details). If `NULL` (the default), `cvrefbuilder` is defined
+  internally and calls `get_refmodel` with the arguments of the original
+  call. A custom function is needed, for example, if the reference model
+  uses functions that depend on the posterior draws (see
+  [`extend_family`](https://mc-stan.org/projpred/reference/extend_family.html)).
+  It gets only the fold-wise fit, so set the other arguments of
+  `get_refmodel` inside it.
+
 - ...:
 
   Further arguments passed to
@@ -107,8 +121,8 @@ fit <- brm(count ~ zAge + zBase * Trt,
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 1).
 #> Chain 1: 
-#> Chain 1: Gradient evaluation took 1.1e-05 seconds
-#> Chain 1: 1000 transitions using 10 leapfrog steps per transition would take 0.11 seconds.
+#> Chain 1: Gradient evaluation took 1.3e-05 seconds
+#> Chain 1: 1000 transitions using 10 leapfrog steps per transition would take 0.13 seconds.
 #> Chain 1: Adjust your expectations accordingly!
 #> Chain 1: 
 #> Chain 1: 
@@ -125,15 +139,15 @@ fit <- brm(count ~ zAge + zBase * Trt,
 #> Chain 1: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 1: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 1: 
-#> Chain 1:  Elapsed Time: 0.054 seconds (Warm-up)
-#> Chain 1:                0.059 seconds (Sampling)
-#> Chain 1:                0.113 seconds (Total)
+#> Chain 1:  Elapsed Time: 0.1 seconds (Warm-up)
+#> Chain 1:                0.11 seconds (Sampling)
+#> Chain 1:                0.21 seconds (Total)
 #> Chain 1: 
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 2).
 #> Chain 2: 
-#> Chain 2: Gradient evaluation took 5e-06 seconds
-#> Chain 2: 1000 transitions using 10 leapfrog steps per transition would take 0.05 seconds.
+#> Chain 2: Gradient evaluation took 9e-06 seconds
+#> Chain 2: 1000 transitions using 10 leapfrog steps per transition would take 0.09 seconds.
 #> Chain 2: Adjust your expectations accordingly!
 #> Chain 2: 
 #> Chain 2: 
@@ -150,15 +164,15 @@ fit <- brm(count ~ zAge + zBase * Trt,
 #> Chain 2: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 2: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 2: 
-#> Chain 2:  Elapsed Time: 0.058 seconds (Warm-up)
-#> Chain 2:                0.067 seconds (Sampling)
-#> Chain 2:                0.125 seconds (Total)
+#> Chain 2:  Elapsed Time: 0.109 seconds (Warm-up)
+#> Chain 2:                0.125 seconds (Sampling)
+#> Chain 2:                0.234 seconds (Total)
 #> Chain 2: 
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 3).
 #> Chain 3: 
-#> Chain 3: Gradient evaluation took 5e-06 seconds
-#> Chain 3: 1000 transitions using 10 leapfrog steps per transition would take 0.05 seconds.
+#> Chain 3: Gradient evaluation took 1e-05 seconds
+#> Chain 3: 1000 transitions using 10 leapfrog steps per transition would take 0.1 seconds.
 #> Chain 3: Adjust your expectations accordingly!
 #> Chain 3: 
 #> Chain 3: 
@@ -175,15 +189,15 @@ fit <- brm(count ~ zAge + zBase * Trt,
 #> Chain 3: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 3: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 3: 
-#> Chain 3:  Elapsed Time: 0.053 seconds (Warm-up)
-#> Chain 3:                0.054 seconds (Sampling)
-#> Chain 3:                0.107 seconds (Total)
+#> Chain 3:  Elapsed Time: 0.099 seconds (Warm-up)
+#> Chain 3:                0.101 seconds (Sampling)
+#> Chain 3:                0.2 seconds (Total)
 #> Chain 3: 
 #> 
 #> SAMPLING FOR MODEL 'anon_model' NOW (CHAIN 4).
 #> Chain 4: 
-#> Chain 4: Gradient evaluation took 6e-06 seconds
-#> Chain 4: 1000 transitions using 10 leapfrog steps per transition would take 0.06 seconds.
+#> Chain 4: Gradient evaluation took 9e-06 seconds
+#> Chain 4: 1000 transitions using 10 leapfrog steps per transition would take 0.09 seconds.
 #> Chain 4: Adjust your expectations accordingly!
 #> Chain 4: 
 #> Chain 4: 
@@ -200,9 +214,9 @@ fit <- brm(count ~ zAge + zBase * Trt,
 #> Chain 4: Iteration: 1800 / 2000 [ 90%]  (Sampling)
 #> Chain 4: Iteration: 2000 / 2000 [100%]  (Sampling)
 #> Chain 4: 
-#> Chain 4:  Elapsed Time: 0.056 seconds (Warm-up)
-#> Chain 4:                0.049 seconds (Sampling)
-#> Chain 4:                0.105 seconds (Total)
+#> Chain 4:  Elapsed Time: 0.104 seconds (Warm-up)
+#> Chain 4:                0.09 seconds (Sampling)
+#> Chain 4:                0.194 seconds (Total)
 #> Chain 4: 
 summary(fit)
 #>  Family: poisson 
@@ -226,7 +240,7 @@ summary(fit)
 
 # The following code requires the 'projpred' package to be installed:
 library(projpred)
-#> This is projpred version 2.11.0.
+#> This is projpred version 3.0.0.
 #> 
 #> Attaching package: ‘projpred’
 #> The following object is masked from ‘package:brms’:
@@ -284,11 +298,11 @@ summary(cv_vs)
 #> 
 #> Submodel performance evaluation summary with `deltas = FALSE` and `cumulate = FALSE`:
 #>  size ranking_fulldata cv_proportions_diag  elpd elpd.se elpd.diff elpd.diff.se
-#>     0      (Intercept)                  NA -1638     238   -763.48       210.88
-#>     1            zBase                   1  -894      97    -19.89        18.34
-#>     2             zAge                   1  -876      92     -1.17         7.67
-#>     3              Trt                   1  -874      90      0.46         2.88
-#>     4        zBase:Trt                   1  -875      90     -0.51         0.34
+#>     0      (Intercept)                  NA -1652     243   -777.10       215.80
+#>     1            zBase                1.00  -894      97    -19.91        18.48
+#>     2             zAge                0.98  -876      92     -1.28         7.75
+#>     3              Trt                0.98  -874      90      0.42         3.10
+#>     4        zBase:Trt                1.00  -875      90     -0.51         0.34
 #> 
 #> Reference model performance evaluation summary with `deltas = FALSE`:
 #>    elpd elpd.se 
