@@ -123,7 +123,7 @@ Each projected draw comes from one draw of the reference model
   The search overfit shows how much the selection of the predictor terms
   overfits the data. If \code{x} has the LOO-CV results of the submodels
   along the full-data predictor ranking (element
-  \code{summaries_fulldata_rk}, from a \pkg{projpred} version that
+  \code{summaries_fulldata_path}, from a \pkg{projpred} version that
   computes them), the elpd without validated search is from these
   results. Then both elpd values use the same projections in each fold,
   and the search overfit is zero where all folds select the same terms.

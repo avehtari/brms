@@ -95,7 +95,7 @@
 #'   The search overfit shows how much the selection of the predictor terms
 #'   overfits the data. If \code{x} has the LOO-CV results of the submodels
 #'   along the full-data predictor ranking (element
-#'   \code{summaries_fulldata_rk}, from a \pkg{projpred} version that
+#'   \code{summaries_fulldata_path}, from a \pkg{projpred} version that
 #'   computes them), the elpd without validated search is from these
 #'   results. Then both elpd values use the same projections in each fold,
 #'   and the search overfit is zero where all folds select the same terms.
@@ -726,7 +726,7 @@ search_overfit <- function(elpd_nv, elpd, idx, d_approx = NULL) {
 # @return a list with elements 'elpd' (all observations; for projpred's
 #   results, NA outside the validated observations) and 'from_vsel'
 overfit_nonvalidated_elpd <- function(vsel, loo_is, nterms, idx, sub_lppd) {
-  fd <- vsel$summaries_fulldata_rk$sub[[nterms + 1]]
+  fd <- vsel$summaries_fulldata_path$sub[[nterms + 1]]
   if (!is.null(fd)) {
     elpd_fd <- sub_lppd(fd)
     if (length(elpd_fd) == nrow(loo_is$pointwise) && !anyNA(elpd_fd[idx])) {

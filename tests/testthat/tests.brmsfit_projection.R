@@ -361,10 +361,10 @@ test_that("as_brmsfit() of a vsel stores the validated LOO", {
   # with projpred's LOO-CV along the full-data predictor ranking, the search
   # overfit comes from these results (here the validated results plus 0.5)
   vs_fd <- vs_val
-  vs_fd$summaries_fulldata_rk <- vs_val$summaries
-  for (k in seq_along(vs_fd$summaries_fulldata_rk$sub)) {
-    vs_fd$summaries_fulldata_rk$sub[[k]]$lppd <-
-      vs_fd$summaries_fulldata_rk$sub[[k]]$lppd + 0.5
+  vs_fd$summaries_fulldata_path <- vs_val$summaries
+  for (k in seq_along(vs_fd$summaries_fulldata_path$sub)) {
+    vs_fd$summaries_fulldata_path$sub[[k]]$lppd <-
+      vs_fd$summaries_fulldata_path$sub[[k]]$lppd + 0.5
   }
   fit_fd <- SW(as_brmsfit(vs_fd, nterms = 2, ndraws = 100))
   expect_equal(attr(SW(loo(fit_fd)), "search_overfit"),
@@ -556,10 +556,10 @@ test_that("as_brmsfit() of a subsampled vsel stores 'loo_subsample'", {
   # the subsample; here the validated results plus 0.5), the estimate is the
   # sum of the subsample differences scaled to all observations
   vs_ss_fd <- vs_ss
-  vs_ss_fd$summaries_fulldata_rk <- vs_ss$summaries
-  for (k in seq_along(vs_ss_fd$summaries_fulldata_rk$sub)) {
-    vs_ss_fd$summaries_fulldata_rk$sub[[k]]$lppd <-
-      vs_ss_fd$summaries_fulldata_rk$sub[[k]]$lppd + 0.5
+  vs_ss_fd$summaries_fulldata_path <- vs_ss$summaries
+  for (k in seq_along(vs_ss_fd$summaries_fulldata_path$sub)) {
+    vs_ss_fd$summaries_fulldata_path$sub[[k]]$lppd <-
+      vs_ss_fd$summaries_fulldata_path$sub[[k]]$lppd + 0.5
   }
   fit_ss_fd <- SW(SM(as_brmsfit(vs_ss_fd, nterms = 2, ndraws = 100)))
   overfit_fd <- attr(fit_ss_fd$criteria$loo_subsample, "search_overfit")
