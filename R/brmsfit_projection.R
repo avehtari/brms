@@ -1357,7 +1357,10 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
         n_failed <- n_failed + 1L
         ab <- c(0, if (link == "logit") 1 / sqrt(1 + pi * d^2 / 8) else 1)
       } else {
-        start <- ab
+        # (a result of the BFGS fallback can be far off, so it does not
+        # become the next start)
+        scored <- attr(ab, "method") == "scoring"
+        start <- if (scored) as.vector(ab) else c(0, 1)
       }
       a[s] <- ab[1]
       b[s] <- ab[2]
@@ -1443,104 +1446,139 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
 # @param link the link function
 # @param start c(a, b) to start from
 # @param thres the thresholds of the draw (only for "ordinal")
-# @return c(a, b), or NULL if both fits fail
+# @param maxit the maximum number of scoring iterations
+# @param tol the scoring stops when the Newton decrement is below
+#   tol * sum(wt)
+# @return c(a, b) with the attributes "method" ("scoring" or "bfgs") and
+#   "iter" (the scoring iterations), or NULL if both fits fail
 lost_signal_fit_ab <- function(type, u, offs, wt, pbar, link, start,
-                               thres = NULL, maxit = 50L, tol = 1e-9) {
+                               thres = NULL, maxit = 50L, tol = 1e-12) {
   type <- match.arg(type, c("binary", "counts", "ordinal"))
-  eps <- 1e-12
-  # the loss, its gradient and the Fisher information at p = c(a, b)
+  scale <- sum(wt)
+  # for binary and counts, a constant u identifies only a + b * u, so b = 1
+  fix_b <- type != "ordinal" && diff(range(u)) == 0
+  if (fix_b) {
+    start[2] <- 1
+  }
   eval_ab <- function(p, deriv = TRUE) {
-    if (type == "ordinal") {
-      # z = theta' - eta' with dz/da = 1 and dz/db = theta - u
-      z <- outer(-(p[2] * u + offs), p[1] + p[2] * thres, "+")
-      cdf <- inv_link(z, link)
-      pr <- pmax(cbind(cdf, 1) - cbind(0, cdf), eps)
-      loss <- -sum(wt * pbar * log(pr))
-      if (!deriv) {
-        return(list(loss = loss))
-      }
-      dens <- dinv_link(z, link)
-      dens_b <- dens * outer(-u, thres, "+")
-      da <- cbind(dens, 0) - cbind(0, dens)
-      db <- cbind(dens_b, 0) - cbind(0, dens_b)
-      r <- wt * pbar / pr
-      q <- wt / pr
-      grad <- -c(sum(r * da), sum(r * db))
-      iab <- sum(q * da * db)
-      info <- matrix(c(sum(q * da^2), iab, iab, sum(q * db^2)), 2)
-    } else {
-      eta <- p[1] + p[2] * u + offs
-      m <- inv_link(eta, link)
-      if (type == "binary") {
-        m <- pmin(pmax(m, eps), 1 - eps)
-        loss <- -sum(wt * (pbar * log(m) + (1 - pbar) * log1p(-m)))
-        v <- m * (1 - m)
-      } else {
-        m <- pmax(m, eps)
-        loss <- sum(wt * (m - pbar * log(m)))
-        v <- m
-      }
-      if (!deriv) {
-        return(list(loss = loss))
-      }
-      dens <- dinv_link(eta, link)
-      r <- wt * (m - pbar) / v * dens
-      q <- wt * dens^2 / v
-      grad <- c(sum(r), sum(r * u))
-      iab <- sum(q * u)
-      info <- matrix(c(sum(q), iab, iab, sum(q * u^2)), 2)
-    }
-    list(loss = loss, grad = grad, info = info)
+    lost_signal_loss_ab(p, type, u = u, offs = offs, wt = wt, pbar = pbar,
+                        link = link, thres = thres, deriv = deriv)
   }
   p <- start
   cur <- eval_ab(p)
   converged <- FALSE
+  it <- 0L
   if (is.finite(cur$loss) && p[2] > 0) {
-    for (it in seq_len(maxit)) {
-      # (the small ridge keeps the step defined if u is constant)
-      info <- cur$info + diag(1e-10 * max(diag(cur$info), 1e-300), 2)
-      step <- try(solve(info, cur$grad), silent = TRUE)
+    while (it < maxit) {
+      it <- it + 1L
+      if (fix_b) {
+        step <- c(cur$grad[1] / cur$info[1, 1], 0)
+      } else {
+        step <- try(solve(cur$info, cur$grad), silent = TRUE)
+      }
       if (is_try_error(step) || !all(is.finite(step))) {
         break
       }
-      if (max(abs(step)) < tol) {
+      # the Newton decrement (twice the decrease of a quadratic loss)
+      if (sum(step * cur$grad) < tol * scale) {
         converged <- TRUE
         break
       }
-      t <- 1
-      new <- NULL
-      while (t > 1e-8) {
-        p_new <- p - t * step
-        if (p_new[2] > 0) {
-          new <- eval_ab(p_new)
-          # (the tolerance allows for rounding near the optimum)
-          if (is.finite(new$loss) &&
-              new$loss <= cur$loss + 1e-12 * abs(cur$loss)) {
+      step_size <- 1
+      cand <- NULL
+      while (step_size > 1e-8) {
+        p_cand <- p - step_size * step
+        if (p_cand[2] > 0) {
+          cand <- eval_ab(p_cand)
+          # (the slack allows for rounding near the optimum)
+          if (is.finite(cand$loss) &&
+              cand$loss <= cur$loss + 1e-13 * (abs(cur$loss) + scale)) {
             break
           }
         }
-        new <- NULL
-        t <- t / 2
+        cand <- NULL
+        step_size <- step_size / 2
       }
-      if (is.null(new)) {
+      if (is.null(cand)) {
         break
       }
-      p <- p_new
-      cur <- new
+      p <- p_cand
+      cur <- cand
     }
   }
   if (converged && all(is.finite(p))) {
-    return(p)
+    return(structure(p, method = "scoring", iter = it))
   }
-  start <- c(start[1], log(max(start[2], 1e-3)))
-  o <- try(optim(start, function(lp) eval_ab(c(lp[1], exp(lp[2])),
-                                             deriv = FALSE)$loss,
-                 method = "BFGS", control = list(reltol = 1e-12, maxit = 500)),
+  # BFGS on (a, log(b)) from the last valid point of the scoring
+  if (!(is.finite(cur$loss) && p[2] > 0)) {
+    p <- c(0, 1)
+  }
+  fn <- function(lp) eval_ab(c(lp[1], exp(lp[2])), deriv = FALSE)$loss
+  gr <- function(lp) {
+    g <- eval_ab(c(lp[1], exp(lp[2])))$grad
+    c(g[1], if (fix_b) 0 else g[2] * exp(lp[2]))
+  }
+  o <- try(optim(c(p[1], log(p[2])), fn, gr, method = "BFGS",
+                 control = list(reltol = 1e-12, maxit = 500)),
            silent = TRUE)
   if (is_try_error(o) || o$convergence != 0 || !all(is.finite(o$par))) {
     return(NULL)
   }
-  c(o$par[1], exp(o$par[2]))
+  structure(c(o$par[1], exp(o$par[2])), method = "bfgs", iter = it)
+}
+
+# the loss of lost_signal_fit_ab(), its gradient and its Fisher information
+# at p = c(a, b); the derivatives are 0 where the means are clamped, as the
+# loss
+# @param p c(a, b)
+# @param deriv also compute the gradient and the Fisher information?
+# @param other arguments as in lost_signal_fit_ab()
+# @return a list with 'loss' and, if 'deriv', 'grad' and 'info'
+lost_signal_loss_ab <- function(p, type, u, offs, wt, pbar, link,
+                                thres = NULL, deriv = TRUE) {
+  eps <- 1e-12
+  if (type == "ordinal") {
+    # z = theta' - eta' with dz/da = 1 and dz/db = theta - u
+    z <- outer(-(p[2] * u + offs), p[1] + p[2] * thres, "+")
+    cdf <- inv_link(z, link)
+    pr_raw <- cbind(cdf, 1) - cbind(0, cdf)
+    pr <- pmax(pr_raw, eps)
+    loss <- -sum(wt * pbar * log(pr))
+    if (!deriv) {
+      return(list(loss = loss))
+    }
+    dens <- dinv_link(z, link)
+    dens_b <- dens * outer(-u, thres, "+")
+    da <- cbind(dens, 0) - cbind(0, dens)
+    db <- cbind(dens_b, 0) - cbind(0, dens_b)
+    q <- wt / pr * (pr_raw > eps)
+    r <- q * pbar
+    grad <- -c(sum(r * da), sum(r * db))
+    iab <- sum(q * da * db)
+    info <- matrix(c(sum(q * da^2), iab, iab, sum(q * db^2)), 2)
+  } else {
+    eta <- p[1] + p[2] * u + offs
+    m_raw <- inv_link(eta, link)
+    if (type == "binary") {
+      m <- pmin(pmax(m_raw, eps), 1 - eps)
+      loss <- -sum(wt * (pbar * log(m) + (1 - pbar) * log1p(-m)))
+      v <- m * (1 - m)
+    } else {
+      m <- pmax(m_raw, eps)
+      loss <- sum(wt * (m - pbar * log(m)))
+      v <- m
+    }
+    if (!deriv) {
+      return(list(loss = loss))
+    }
+    dens <- dinv_link(eta, link) * (m == m_raw)
+    r <- wt * (m - pbar) / v * dens
+    q <- wt * dens^2 / v
+    grad <- c(sum(r), sum(r * u))
+    iab <- sum(q * u)
+    info <- matrix(c(sum(q), iab, iab, sum(q * u^2)), 2)
+  }
+  list(loss = loss, grad = grad, info = info)
 }
 
 # derivative of the inverse link function
@@ -1561,11 +1599,8 @@ dinv_link <- function(x, link) {
     cloglog = exp(x - exp(x)),
     softplus = inv_logit(x),
     squareplus = (1 + x / sqrt(x^2 + 4)) / 2,
-    {
-      # central difference for the other links
-      h <- 1e-6 * pmax(abs(x), 1)
-      (inv_link(x + h, link) - inv_link(x - h, link)) / (2 * h)
-    }
+    softit = inv_logit(x) / (1 + log1p_exp(x))^2,
+    stop2("Link '", link, "' is not supported.")
   )
 }
 
