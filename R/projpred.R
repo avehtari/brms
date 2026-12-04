@@ -171,16 +171,19 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     if (length(uni_me) || length(uni_mi)) {
       stop2("Projpred does not support me() or mi() terms.")
     }
-    uni_mo <- ulapply(sp_terms, attr, "uni_mo")
-    mo_degree <- ulapply(uni_mo, function(t) eval2(t)$degree)
-    if (any(mo_degree > 0L)) {
-      stop2("Projpred does not support mo() terms with 'degree' 1 or 2.")
-    }
-    # check for the feature instead of a version number, so that development
+    # check for the features instead of a version number, so that development
     # versions of projpred with mo() support also work
     if (!"mo_effects" %in% getNamespaceExports("projpred")) {
       stop2("Monotonic terms need a version of projpred that supports them. ",
             "Please update package 'projpred'.")
+    }
+    uni_mo <- ulapply(sp_terms, attr, "uni_mo")
+    mo_degree <- ulapply(uni_mo, function(t) eval2(t)$degree)
+    if (any(mo_degree > 0L) &&
+        !"mo_degrees" %in% getNamespaceExports("projpred")) {
+      stop2("Monotonic splines (mo() terms with 'degree' 1 or 2) need a ",
+            "version of projpred that supports them. Please update ",
+            "package 'projpred'.")
     }
   }
 
