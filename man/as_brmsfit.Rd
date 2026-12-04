@@ -117,6 +117,26 @@ Each projected draw comes from one draw of the reference model
   the submodel, it stores only the LOO without validated search and names
   the reason in a message.
 
+  For LOO-CV, the print of the validated elpd also shows the search
+  overfit: the elpd without validated search minus the validated elpd,
+  with its SE. For a subsample, the print also shows the subsampling SE.
+  The search overfit shows how much the selection of the predictor terms
+  overfits the data. The search overfit uses the first of these results
+  that \code{x} has, and the print names it:
+  \itemize{
+  \item Element \code{summaries_fulldata_path}: the LOO-CV results of the
+  submodels along the full-data predictor ranking, from the folds of the
+  validated search. Both elpd values then come from the same folds and
+  reference weights, and the search overfit is zero where all folds
+  select the same terms.
+  \item Element \code{summaries_fast}: the fast PSIS-LOO results along the
+  full-data search path.
+  \item The LOO that \code{loo(fit, validated = FALSE)} returns.
+  }
+  With the last two, the LOO computations use different projections, so
+  the search overfit is not zero even when no selection happens. The value
+  for \code{nterms = 0} shows this difference.
+
   \code{as_brmsfit} cannot check two conditions of the validated elpd.
   \code{cv_varsel} must run with the option
   \code{projpred.mlvl_pred_new = FALSE} (the default). With a custom
@@ -128,6 +148,8 @@ Each projected draw comes from one draw of the reference model
   \code{loo} returns the stored \code{"loo"} criterion. If there is no
   \code{"loo"} criterion, \code{loo} returns the LOO without validated
   search and gives a message that names the validated criterion.
+  \code{loo(fit, validated = FALSE)} returns the LOO without validated
+  search, with its Pareto k warnings and without a message.
   \code{model_weights} with \code{weights = "loo"} and
   \code{add_criterion} with \code{"loo"} use the result of \code{loo}.
   \code{loo_subsample} and \code{kfold} return the stored
