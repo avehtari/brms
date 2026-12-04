@@ -252,9 +252,9 @@ Each projected draw comes from one draw of the reference model
   model. For \code{negbinomial} and the beta-binomial families of the
   reference model, the integrated distribution includes the
   \code{shape} or \code{phi} of the reference draw.
-  \item \code{weibull} (log link only): \code{shape} and the intercept
-  give the variance and the mean of the logarithm of the response with
-  the lost signal.
+  \item \code{weibull} (log link only): \code{shape} and a shift of the
+  intercept minimize the KL divergence from the integrated predictive
+  distribution, summed over the observations of the reference model.
   }
   \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
   reference model; for new data, the predictions use the same values, so
