@@ -756,14 +756,13 @@ mo_knots <- function(x, knots = NULL, positions = NULL) {
   if (is.null(knots) && !is.null(positions)) {
     return(positions)
   }
-  # the default number of knots
-  nknots <- 11
+  # the default number of knots is 11
+  nknots <- knots %||% 11
   x <- sort(unique(x))
   if (is.null(knots) && all(is_wholenumber(x)) &&
       max(x) - min(x) + 1 <= nknots) {
     return(seq(min(x), max(x)))
   }
-  nknots <- knots %||% nknots
   if (length(x) <= nknots) {
     return(x)
   }
@@ -810,8 +809,8 @@ mo_basis <- function(x, degree, knots) {
     }
     out[, j] <- (rise + fall) / ((hi - lo) / 2)
   }
-  # 'mo' multiplies by the number of columns, which is the number of knots
-  # here, so that 'bsp' is the average change per knot interval
+  # the Stan function 'mo' multiplies by the number of columns, here 'nk'
+  # this factor makes 'bsp' the average change per knot interval
   out * (nk - 1) / nk
 }
 
