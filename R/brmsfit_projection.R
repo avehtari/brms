@@ -1426,7 +1426,7 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
       (lgamma(1 + 1 / k) + euler / k)
     n_failed <- 0L
     for (s in which(lost_sd > 0)) {
-      ak <- weibull_lost_kl(eta[s, ], k[s], lost_sd[s], gh, wobs)
+      ak <- weibull_lost_kl(k[s], lost_sd[s], gh)
       if (is.null(ak)) {
         # keep the start values
         n_failed <- n_failed + 1L
@@ -1448,46 +1448,36 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
 
 # shift 'a' of the log mean and shape 'k' of the weibull distribution that
 # minimize the KL divergence from the mixture over the Gauss-Hermite nodes of
-# weibull distributions with the log means 'eta' + d * x and shape 'k_ref',
-# summed over the observations (weights 'wobs')
+# weibull distributions with the log means eta + d * x and shape 'k_ref'
 # The KL divergence needs only E log(y) and E y^k of the components:
 # log(lambda) - euler / k_ref and lambda^k * gamma(1 + k / k_ref), with the
-# scale lambda = exp(eta) / gamma(1 + 1 / k_ref). For a given k, the optimal
-# shift has a closed form, exp(k * a) = sum(w * T) / sum(w) with
-# T = E (y / lambda_0)^k and log(lambda_0) = eta - lgamma(1 + 1 / k), so
-# only k needs a one-dimensional search.
-# @param eta the log means of one draw (offsets included)
+# scale lambda = exp(eta + d * x) / gamma(1 + 1 / k_ref). The lost signal
+# shifts log(y) by the same amount for each observation, so the optimum
+# depends only on 'k_ref' and 'd', not on eta: for a given k, the optimal
+# shift is a = log(T) / k with T = E (y / lambda_0)^k and
+# lambda_0 = exp(eta) / gamma(1 + 1 / k), and k needs a one-dimensional
+# search.
 # @param k_ref the shape of the reference draw
 # @param d the SD of the lost signal
 # @param gh the Gauss-Hermite nodes and weights (gauss_hermite_normal())
-# @param wobs the observation weights
 # @return c(a, k), or NULL if the optimization fails
-weibull_lost_kl <- function(eta, k_ref, d, gh, wobs) {
+weibull_lost_kl <- function(k_ref, d, gh) {
   euler <- -digamma(1)
-  # log scale of each component (observations x nodes)
-  lsc <- outer(eta, d * gh$x, "+") - lgamma(1 + 1 / k_ref)
-  e_log_y <- drop(lsc %*% gh$w) - euler / k_ref
-  lw <- log(gh$w)
-  sw <- sum(wobs)
-  # the optimal shift and the loss for log(k)
+  lg_ref <- lgamma(1 + 1 / k_ref)
+  # the shift and the KL divergence (up to a constant) for log(k)
   fit_k <- function(lk) {
     k <- exp(lk)
-    lsc0 <- eta - lgamma(1 + 1 / k)
-    # log E (y / lambda_0)^k of each observation (log-sum-exp over the nodes)
-    z <- k * (lsc - lsc0) + rep(lw, each = length(eta))
-    zmax <- apply(z, 1, max)
-    log_t <- zmax + log(rowSums(exp(z - zmax))) + lgamma(1 + k / k_ref)
-    lmax <- max(log_t)
-    a <- (lmax + log(sum(wobs * exp(log_t - lmax))) - log(sw)) / k
-    lsc_new <- lsc0 + a
-    # E (y / lambda_new)^k = T * exp(-k * a)
-    e_yk <- exp(log_t - k * a)
-    loss <- -sum(wobs * (log(k) - lsc_new + (k - 1) * (e_log_y - lsc_new) -
-                           e_yk))
-    list(a = a, loss = loss)
+    lg <- lgamma(1 + 1 / k)
+    # log(T): log-sum-exp over the nodes of log(y / lambda_0) * k
+    z <- k * (d * gh$x - lg_ref + lg) + log(gh$w)
+    log_t <- max(z) + log(sum(exp(z - max(z)))) + lgamma(1 + k / k_ref)
+    a <- log_t / k
+    # E log(y) - log(lambda_new) and -log(lambda_new) without eta
+    e_diff <- -lg_ref - euler / k_ref + lg - a
+    list(a = a, loss = -(log(k) + lg - a + (k - 1) * e_diff - 1))
   }
   o <- try(optimize(function(lk) fit_k(lk)$loss,
-                    c(log(k_ref) - 5, log(k_ref) + 1), tol = 1e-8),
+                    c(log(k_ref) - 5, log(k_ref) + 1), tol = 1e-10),
            silent = TRUE)
   if (is_try_error(o) || !is.finite(o$objective)) {
     return(NULL)
