@@ -304,9 +304,8 @@ test_that("projpred methods can be run with monotonic terms",
   fit_me <- brm(y ~ me(z, 0.1) + mo(x), data = dat, empty = TRUE)
   expect_error(projpred::get_refmodel(fit_me), "me\\(\\) or mi\\(\\)")
 
-  # monotonic splines need a version of projpred with argument 'degree'
-  mo_projpred <- utils::getFromNamespace("mo", "projpred")
-  has_degree <- "degree" %in% names(formals(mo_projpred))
+  # monotonic splines need a version of projpred that exports 'mo_degrees'
+  has_degree <- "mo_degrees" %in% getNamespaceExports("projpred")
   fit_spline <- brm(y ~ mo(z, degree = 2) + mo(x), data = dat, refresh = 0,
                     empty = !has_degree)
   if (has_degree) {
