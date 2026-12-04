@@ -1249,14 +1249,56 @@ test_that("as_brmsfit() without a lost signal gives the old submodel", {
   fit_old <- SW(as_brmsfit(prj_old, loo = FALSE))
   expect_equal(family(fit_old)$family, "poisson")
   expect_equal(as.matrix(fit_old), as.matrix(fit_none))
-  # gaussian: the projected 'sigma' holds the lost signal
+  # gaussian: the projected 'sigma' holds the lost signal (projpred uses
+  # "none" by default, so the test asks for "draws")
   sigma_ref <- as.vector(as.matrix(fit_gauss, variable = "sigma"))
-  prj_g <- project_lost(fit_gauss, "x1", seed = 32, dis = sigma_ref)
-  if (any(prj_g$lost_sd > 0)) {
-    expect_message(fit_g <- SW(as_brmsfit(prj_g, loo = FALSE)),
-                   "whose projected 'sigma' holds it")
-    expect_null(fit_g$projpred$lost_signal)
-  }
+  refm_g <- SW(SM(projpred::get_refmodel(fit_gauss, latent = TRUE,
+                                         dis = sigma_ref,
+                                         latent_lost = "draws")))
+  prj_g <- SW(SM(projpred::project(refm_g, predictor_terms = "x1",
+                                   ndraws = 100, seed = 32)))
+  expect_true(all(prj_g$lost_sd > 0))
+  expect_message(fit_g <- SW(as_brmsfit(prj_g, loo = FALSE)),
+                 "the projected 'sigma' holds it already")
+  expect_null(fit_g$projpred$lost_signal)
+  ids <- fit_g$projpred$draw_ids_prj
+  expect_equal(as.vector(as.matrix(fit_g, variable = "sigma")),
+               unname(prj_g$dis[ids]))
+})
+
+test_that("the KL fits of the lost signal give the reference values at d = 0", {
+  gh <- brms:::gauss_hermite_normal()
+  m <- c(2, 5, 10)
+  nodes <- rep(list(m), length(gh$w))
+  w1 <- rep(1, 3)
+  # all nodes equal: the optimum is the overdispersion of the reference
+  expect_equal(
+    brms:::lost_signal_disp("negbinomial", nodes, gh$w, m, disp_ref = 5,
+                            wobs = w1, trials = w1),
+    5, tolerance = 1e-3
+  )
+  # a Poisson reference: (almost) no overdispersion
+  expect_gt(
+    brms:::lost_signal_disp("negbinomial", nodes, gh$w, m, disp_ref = NULL,
+                            wobs = w1, trials = w1),
+    1e6
+  )
+  pr <- c(0.2, 0.5, 0.7)
+  expect_equal(
+    brms:::lost_signal_disp("beta_binomial", rep(list(pr), length(gh$w)),
+                            gh$w, pr, disp_ref = 20, wobs = w1,
+                            trials = rep(10, 3)),
+    20, tolerance = 1e-3
+  )
+  expect_equal(
+    brms:::weibull_lost_kl(log(m), k_ref = 2, d = 0, gh = gh, wobs = w1,
+                           start = c(0.1, log(1.5))),
+    c(0, 2), tolerance = 1e-5
+  )
+  # with a lost signal, the shape is smaller than without it
+  ak <- brms:::weibull_lost_kl(log(m), k_ref = 2, d = 0.5, gh = gh,
+                               wobs = w1, start = c(0, log(2)))
+  expect_lt(ak[2], 2)
 })
 
 test_that("as_brmsfit() of a latent vsel with the lost signal stores the LOO", {
@@ -1292,12 +1334,19 @@ test_that("as_brmsfit() holds the lost signal of families with trials", {
                          new = "beta_binomial"),
     zero_inflated_binomial = list(family = zero_inflated_binomial(),
                                   aux = list(zi = 0.1),
-                                  new = "zero_inflated_beta_binomial")
+                                  new = "zero_inflated_beta_binomial"),
+    # the means at the nodes can exceed 1 with the log link
+    zero_inflated_binomial_log = list(
+      family = zero_inflated_binomial(link = "log"), aux = list(zi = 0.1),
+      new = "zero_inflated_beta_binomial",
+      cf = c(b_Intercept = -1.5, b_x1 = 0.3, b_x2 = 0.3)
+    )
   )
   for (nm in names(cases)) {
     cs <- cases[[nm]]
     fit <- ref_fit_draws(ytr | trials(10) ~ x1 + x2, dat_tr, cs$family,
-                         cf = c(b_Intercept = 0.3, b_x1 = 0.8, b_x2 = 0.8),
+                         cf = cs$cf %||% c(b_Intercept = 0.3, b_x1 = 0.8,
+                                           b_x2 = 0.8),
                          aux = cs$aux)
     prj <- project_lost(fit, "x1", seed = 34)
     fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
@@ -1311,9 +1360,8 @@ test_that("as_brmsfit() holds the lost signal of families with trials", {
         phi < as.vector(as.matrix(fit, variable = "phi"))[ids_ref]
       ))
     }
-    if (nm != "zero_inflated_binomial") {
-      expect_lpd_lost(fit_prj, prj)
-    }
+    # (the fit of 'phi' leaves out the zero-inflation)
+    expect_lpd_lost(fit_prj, prj, tol = if (startsWith(nm, "zero")) 1 else 0.5)
   }
 })
 

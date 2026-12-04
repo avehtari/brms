@@ -230,7 +230,9 @@
 #'   }
 #'   \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
 #'   reference model; for new data, the predictions use the same values, so
-#'   they are exact only for the closed forms. \code{as_brmsfit} gives a
+#'   the means are exact only for the closed forms. For the zero-inflated
+#'   families, the fit of \code{phi} leaves out the zero-inflation.
+#'   \code{as_brmsfit} gives a
 #'   message and keeps the submodel without the lost signal for
 #'   \code{weibull} with other links and for \code{binomial} with the log
 #'   link. The stored validated elpd is the elpd of \pkg{projpred}; the LOO
@@ -1173,7 +1175,8 @@ lost_signal_unsupported <- function(family) {
   fam <- family$family
   link <- family$link
   if (fam %in% c("gaussian", "lognormal")) {
-    return(paste0("family '", fam, "', whose projected 'sigma' holds it"))
+    return(paste0("family '", fam, "': the projected 'sigma' holds it ",
+                  "already"))
   }
   if (fam == "weibull" && link != "log") {
     return(paste0("family 'weibull' with link '", link, "'"))
@@ -1224,8 +1227,8 @@ gauss_hermite_normal <- function(n = 10L) {
 # model. The probit link without offsets (a = 0, b = 1 / sqrt(1 + d^2)) and
 # the log link of count families (a = d^2 / 2, b = 1) have closed forms. The
 # 'shape' (negbinomial) or 'phi' (beta-binomial families) minimizes the KL
-# divergence from the integrated predictive distribution; 'shape' of weibull
-# matches the variance of log(y).
+# divergence from the integrated predictive distribution, and so do 'shape'
+# and a shift of the intercept of weibull.
 # @param draws draws of the submodel from projection_latent_draws() with the
 #   distributional parameters of the reference family
 # @param fit_sub the empty submodel fit (with the family of the result)
@@ -1327,7 +1330,12 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
         -sum(wobs * pbar * log(pmax(pr, eps)))
       }
     } else {
-      mu_nodes <- lapply(nodes, inv_link, link = link)
+      # (means outside the support, for example from the log link of a
+      # binary family, are set to its bounds)
+      mu_nodes <- lapply(nodes, function(x) {
+        m <- inv_link(x, link)
+        if (binary) pmin(pmax(m, eps), 1 - eps) else pmax(m, eps)
+      })
       pbar <- Reduce(`+`, Map(`*`, gh$w, mu_nodes))
       if (binary && probit_exact) {
         b[s] <- 1 / sqrt(1 + d^2)
@@ -1353,9 +1361,10 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     if (!is.null(loss)) {
       ab <- fit_ab(loss, start)
       if (is.null(ab)) {
-        # the probit approximation of the logistic function
+        # the probit approximation of the logistic function for the logit
+        # link, otherwise no change
         n_failed <- n_failed + 1L
-        ab <- c(0, -0.5 * log1p(pi * d^2 / 8))
+        ab <- c(0, if (link == "logit") -0.5 * log1p(pi * d^2 / 8) else 0)
       } else {
         start <- ab
       }
@@ -1372,8 +1381,9 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
   }
   if (n_failed > 0L) {
     warning2("The fit of the lost signal of the latent projection failed ",
-             "for ", n_failed, " draw(s); these use the probit ",
-             "approximation of the logistic function.")
+             "for ", n_failed, " draw(s). These draws keep the linear ",
+             "predictor of the projection (for the logit link, scaled by ",
+             "the probit approximation of the logistic function).")
   }
   # coefficients of the linear predictor (not the correlations, the simplex
   # parameters of mo() terms and the thresholds)
@@ -1404,11 +1414,22 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     euler <- -digamma(1)
     a <- (lgamma(1 + 1 / k_new) + euler / k_new) -
       (lgamma(1 + 1 / k) + euler / k)
+    n_failed <- 0L
     for (s in which(lost_sd > 0)) {
       ak <- weibull_lost_kl(eta[s, ], k[s], lost_sd[s], gh, wobs,
                             start = c(a[s], log(k_new[s])))
+      if (is.null(ak)) {
+        # keep the start values
+        n_failed <- n_failed + 1L
+        next
+      }
       a[s] <- ak[1]
       k_new[s] <- ak[2]
+    }
+    if (n_failed > 0L) {
+      warning2("The fit of the lost signal of the latent projection failed ",
+               "for ", n_failed, " draw(s). These draws use the 'shape' ",
+               "that matches the variance of log(y).")
     }
     draws[, "b_Intercept"] <- draws[, "b_Intercept"] + a
     draws[, "shape"] <- k_new
@@ -1423,8 +1444,13 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
 # The KL divergence needs only E log(y) and E y^k of the components:
 # log(lambda) - euler / k_ref and lambda^k * gamma(1 + k / k_ref), with the
 # scale lambda = exp(eta) / gamma(1 + 1 / k_ref).
+# @param eta the log means of one draw (offsets included)
+# @param k_ref the shape of the reference draw
+# @param d the SD of the lost signal
+# @param gh the Gauss-Hermite nodes and weights (gauss_hermite_normal())
+# @param wobs the observation weights
 # @param start the start values of (a, log(k))
-# @return c(a, k); 'start' (transformed) if the optimization fails
+# @return c(a, k), or NULL if the optimization fails
 weibull_lost_kl <- function(eta, k_ref, d, gh, wobs, start) {
   euler <- -digamma(1)
   # log scale of each component (observations x nodes)
@@ -1434,14 +1460,14 @@ weibull_lost_kl <- function(eta, k_ref, d, gh, wobs, start) {
     k <- exp(p[2])
     lsc_new <- eta + p[1] - lgamma(1 + 1 / k)
     # E (y / lambda_new)^k
-    e_yk <- drop(exp(k * (lsc - lsc_new)) %*% gh$w) * gamma(1 + k / k_ref)
+    e_yk <- drop(exp(k * (lsc - lsc_new) + lgamma(1 + k / k_ref)) %*% gh$w)
     -sum(wobs * (log(k) - lsc_new + (k - 1) * (e_log_y - lsc_new) - e_yk))
   }
   o <- try(optim(start, loss, method = "BFGS",
                  control = list(reltol = 1e-12, maxit = 500)),
            silent = TRUE)
   if (is_try_error(o) || o$convergence != 0 || !all(is.finite(o$par))) {
-    return(c(start[1], exp(start[2])))
+    return(NULL)
   }
   c(o$par[1], exp(o$par[2]))
 }
@@ -1450,55 +1476,76 @@ weibull_lost_kl <- function(eta, k_ref, d, gh, wobs, start) {
 # negbinomial or 'phi' of the beta-binomial families that minimizes the KL
 # divergence from the integrated predictive distribution (the mixture over
 # the Gauss-Hermite nodes of the reference family, without zero-inflation)
-# to the submodel with the means 'm_new', summed over the observations
+# to the submodel with the means 'm_new', summed over the observations (at
+# most 500 of them, evenly spaced, for the speed)
 # @param family_sub the family name of the submodel
-# @param mu_nodes list of the means at the Gauss-Hermite nodes
+# @param mu_nodes list of the means at the Gauss-Hermite nodes (inside the
+#   support of the family)
 # @param w the Gauss-Hermite weights
 # @param m_new the means of the submodel
 # @param disp_ref the parameter of the reference draw (NULL for poisson and
 #   binomial)
+# @param wobs the observation weights
+# @param trials the numbers of trials (beta-binomial families)
 lost_signal_disp <- function(family_sub, mu_nodes, w, m_new, disp_ref,
-                             wobs, trials) {
+                             wobs, trials, max_obs = 500L) {
   eps <- 1e-12
+  nobs <- length(m_new)
+  if (nobs > max_obs) {
+    obs <- unique(round(seq(1, nobs, length.out = max_obs)))
+    mu_nodes <- lapply(mu_nodes, `[`, obs)
+    m_new <- m_new[obs]
+    wobs <- wobs[obs]
+    trials <- trials[obs]
+  }
   if (family_sub == "negbinomial") {
-    # the counts that hold almost all of the integrated distribution
-    mmax <- do.call(pmax, mu_nodes)
-    ymax <- if (is.null(disp_ref)) {
-      qpois(1 - 1e-10, mmax)
-    } else {
-      qnbinom(1 - 1e-10, size = disp_ref, mu = mmax)
+    # the counts that hold almost all of the integrated distribution: for
+    # each node, the quantile that leaves out at most 1e-10 of the mixture
+    qcount <- function(p, m) {
+      if (is.null(disp_ref)) qpois(p, m) else qnbinom(p, disp_ref, mu = m)
     }
+    ymax <- do.call(pmax, Map(function(wj, m) {
+      qcount(1 - min(0.5, 1e-10 / wj), m)
+    }, w, mu_nodes))
     idx <- rep(seq_along(ymax), ymax + 1)
     y <- sequence(ymax + 1) - 1
     dens_ref <- function(m) {
       if (is.null(disp_ref)) {
         dpois(y, m[idx])
       } else {
-        dnbinom(y, size = disp_ref, mu = m[idx])
+        dnbinom(y, disp_ref, mu = m[idx])
       }
     }
-    pmix <- Reduce(`+`, Map(function(wj, m) wj * dens_ref(m), w, mu_nodes))
-    loss <- function(lsh) {
-      -sum(wobs[idx] * pmix *
-             dnbinom(y, size = exp(lsh), mu = m_new[idx], log = TRUE))
-    }
-    return(exp(optimize(loss, c(log(1e-4), log(1e10)), tol = 1e-8)$minimum))
-  }
-  # beta-binomial families
-  idx <- rep(seq_along(trials), trials + 1)
-  y <- sequence(trials + 1) - 1
-  dens_ref <- function(m) {
-    if (is.null(disp_ref)) {
-      dbinom(y, trials[idx], m[idx])
-    } else {
-      dbeta_binomial(y, trials[idx], m[idx], disp_ref)
+  } else {
+    m_new <- pmin(pmax(m_new, eps), 1 - eps)
+    idx <- rep(seq_along(trials), trials + 1)
+    y <- sequence(trials + 1) - 1
+    dens_ref <- function(m) {
+      if (is.null(disp_ref)) {
+        dbinom(y, trials[idx], m[idx])
+      } else {
+        dbeta_binomial(y, trials[idx], m[idx], disp_ref)
+      }
     }
   }
-  pmix <- Reduce(`+`, Map(function(wj, m) wj * dens_ref(m), w, mu_nodes))
-  m_new <- pmin(pmax(m_new, eps), 1 - eps)
-  loss <- function(lphi) {
-    -sum(wobs[idx] * pmix *
-           dbeta_binomial(y, trials[idx], m_new[idx], exp(lphi), log = TRUE))
+  pmix <- 0
+  for (j in seq_along(w)) {
+    pmix <- pmix + w[j] * dens_ref(mu_nodes[[j]])
+  }
+  # the grid points with a negligible probability do not matter
+  keep <- pmix > 1e-14
+  wp <- (wobs[idx] * pmix)[keep]
+  y <- y[keep]
+  idx <- idx[keep]
+  loss <- if (family_sub == "negbinomial") {
+    function(lsh) {
+      -sum(wp * dnbinom(y, size = exp(lsh), mu = m_new[idx], log = TRUE))
+    }
+  } else {
+    function(lphi) {
+      -sum(wp * dbeta_binomial(y, trials[idx], m_new[idx], exp(lphi),
+                               log = TRUE))
+    }
   }
   exp(optimize(loss, c(log(1e-4), log(1e10)), tol = 1e-8)$minimum)
 }
