@@ -380,11 +380,16 @@ test_that("as_brmsfit() of a vsel stores the validated LOO", {
   lo_fd <- SW(loo(fit_fd))
   expect_equal(attr(lo_fd, "search_overfit"), c(Estimate = 0.5 * n, SE = 0))
   # the print names the source and has fixed decimals (20.0, not 20)
-  expect_true(any(grepl(paste0(
-    "Search overfit (LOO-CV with the projections in the folds minus ",
-    "validated elpd): 20.0 (SE 0.0)."
-  ), capture.output(print(lo_fd)), fixed = TRUE)))
-  expect_true(any(grepl("Search overfit (elpd without validated search",
+  pr_fd <- capture.output(print(lo_fd))
+  expect_true(any(grepl(
+    "Search overfit (fold-wise projections): 20.0 (SE 0.0).", pr_fd,
+    fixed = TRUE
+  )))
+  expect_true(any(grepl(
+    "Search overfit = elpd without validated search minus validated elpd.",
+    pr_fd, fixed = TRUE
+  )))
+  expect_true(any(grepl("Search overfit (no validated search): ",
                         capture.output(print(lo_l)), fixed = TRUE)))
   # projpred's results with NA for a validated observation: the next source
   # (here the LOO without validated search, because 'vs_loo' has no
@@ -406,7 +411,7 @@ test_that("as_brmsfit() of a vsel stores the validated LOO", {
   expect_equal(attr(lo_ps, "search_overfit"), c(Estimate = 0.25 * n, SE = 0))
   expect_identical(attr(lo_ps, "search_overfit_source"), "psis")
   expect_true(any(grepl(
-    "Search overfit (PSIS-LOO CV with one projection minus",
+    "Search overfit (one projection): ",
     capture.output(print(lo_ps)), fixed = TRUE
   )))
   # with standard importance sampling (few draws), the stored copy is the
@@ -552,16 +557,19 @@ test_that("as_brmsfit() of a subsampled vsel stores 'loo_subsample'", {
   # print(): the projpred header as for LOO-CV and K-fold CV, then the
   # output of the loo package
   pr_ss <- capture.output(print(ss))
-  i_head <- grep(paste0(
-    "Cross-validated elpd from projpred (LOO-CV with validated search, ",
-    "submodel size 2)."
-  ), pr_ss, fixed = TRUE)
+  i_head <- grep(
+    "elpd from projpred (LOO-CV with validated search, submodel size 2).",
+    pr_ss, fixed = TRUE
+  )
   expect_length(i_head, 1)
   expect_true(any(grepl(
     paste(nloo, "of", n, "observations in the subsample"), pr_ss,
     fixed = TRUE
   )))
   expect_true(any(grepl("reference PSIS-LOO weights", pr_ss, fixed = TRUE)))
+  # the lines of the projpred header have at most 80 characters
+  expect_match(pr_ss[i_head + 7], "reference PSIS-LOO weights", fixed = TRUE)
+  expect_true(all(nchar(pr_ss[i_head:(i_head + 7)]) <= 80))
   # the header of the estimates table of the loo package
   i_loo <- grep("Estimate +SE +subsampling SE", pr_ss)
   expect_length(i_loo, 1)

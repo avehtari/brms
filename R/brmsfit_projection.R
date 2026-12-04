@@ -100,10 +100,11 @@
 #'   submodels along the full-data predictor ranking, from the folds of the
 #'   validated search. Both elpd values then come from the same folds and
 #'   reference weights, and the search overfit is zero where all folds
-#'   select the same terms.
+#'   select the same terms. The print label is "fold-wise projections".
 #'   \item Element \code{summaries_fast}: the fast PSIS-LOO results along the
-#'   full-data search path.
-#'   \item The LOO that \code{loo(fit, validated = FALSE)} returns.
+#'   full-data search path. The print label is "one projection".
+#'   \item The LOO that \code{loo(fit, validated = FALSE)} returns. The print
+#'   label is "no validated search".
 #'   }
 #'   With the last two, the LOO computations use different projections, so
 #'   the search overfit is not zero even when no selection happens. The value
@@ -1011,10 +1012,12 @@ projection_kfold_validated <- function(elpd, lpd, vsel, fit_ref, loo_is, nterms,
 # @param sfx suffix of p_loo or p_kfold
 # @param digits digits of the search overfit
 print_projpred_loo_header <- function(x, cv, obs, sfx, digits = 1) {
+  # lines of at most 80 characters for digits = 1 and usual estimates
   cat(paste0(
-    "\nCross-validated elpd from projpred (", cv, " with validated search, ",
-    "submodel size ", attr(x, "nterms"), ").\n",
-    obs, "; the lpd in p_", sfx, " uses the ", attr(x, "ndraws_prj"),
+    "\nelpd from projpred (", cv, " with validated search, submodel size ",
+    attr(x, "nterms"), ").\n",
+    obs, ".\n",
+    "The lpd in p_", sfx, " uses the ", attr(x, "ndraws_prj"),
     " projected draws.\n",
     "The elpd includes the selection of the predictor terms.\n"
   ))
@@ -1024,12 +1027,13 @@ print_projpred_loo_header <- function(x, cv, obs, sfx, digits = 1) {
     ss_se <- overfit["subsampling SE"]
     nv_txt <- switch(
       attr(x, "search_overfit_source") %||% "loo",
-      folds = "LOO-CV with the projections in the folds",
-      psis = "PSIS-LOO CV with one projection",
-      "elpd without validated search"
+      folds = "fold-wise projections",
+      psis = "one projection",
+      "no validated search"
     )
     cat(paste0(
-      "Search overfit (", nv_txt, " minus validated elpd): ",
+      "Search overfit = elpd without validated search minus validated elpd.\n",
+      "Search overfit (", nv_txt, "): ",
       fmt(overfit[["Estimate"]]), " (SE ", fmt(overfit[["SE"]]),
       str_if(!is.na(ss_se), paste0(", subsampling SE ", fmt(ss_se))),
       ").\n"
@@ -1074,9 +1078,9 @@ print.projpred_loo_ss <- function(x, digits = 1, ...) {
   print_projpred_loo_header(x, cv = "LOO-CV", obs = obs, sfx = "loo",
                             digits = digits)
   cat(paste0(
-    "The MCSE is from the LOO without validated search; the Pareto k ",
-    "values are from the reference PSIS-LOO weights (", attr(x, "dims")[1],
-    " draws).\n"
+    "The MCSE is from the LOO without validated search.\n",
+    "The Pareto k values are from the reference PSIS-LOO weights (",
+    attr(x, "dims")[1], " draws).\n"
   ))
   NextMethod()
 }
