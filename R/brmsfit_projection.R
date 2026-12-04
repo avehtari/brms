@@ -93,8 +93,8 @@
 #'   overfit: the elpd without validated search minus the validated elpd,
 #'   with its SE. For a subsample, the print also shows the subsampling SE.
 #'   The search overfit shows how much the selection of the predictor terms
-#'   overfits the data. The search overfit uses the first of these results
-#'   that \code{x} has, and the print names it:
+#'   overfits the data. The search overfit uses the first usable one of these
+#'   results, and the print names it:
 #'   \itemize{
 #'   \item Element \code{summaries_fulldata_path}: the LOO-CV results of the
 #'   submodels along the full-data predictor ranking, from the folds of the
@@ -810,7 +810,7 @@ search_overfit <- function(elpd_nv, elpd, idx, d_approx = NULL) {
 }
 
 # pointwise elpd without validated search for the search overfit, from the
-# first of these sources that the vsel object has: "exact" (the LOO-CV of
+# first usable one of these sources of the vsel object: "folds" (the LOO-CV of
 # projpred along the full-data predictor ranking in the folds of the validated
 # search, element 'summaries_fulldata_path'), "psis" (the fast PSIS-LOO of
 # projpred along the full-data search path, element 'summaries_fast'), "loo"
@@ -820,7 +820,7 @@ search_overfit <- function(elpd_nv, elpd, idx, d_approx = NULL) {
 # @param nterms submodel size
 # @param idx observations of the validated elpd
 # @param sub_lppd function that gives the response-scale lppd of a summary
-# @return a list with elements 'elpd' (all observations; for "exact" with a
+# @return a list with elements 'elpd' (all observations; for "folds" with a
 #   subsample, NA outside the validated observations) and 'source'
 overfit_nonvalidated_elpd <- function(vsel, loo_is, nterms, idx, sub_lppd) {
   n <- nrow(loo_is$pointwise)
@@ -828,7 +828,7 @@ overfit_nonvalidated_elpd <- function(vsel, loo_is, nterms, idx, sub_lppd) {
   if (!is.null(fd)) {
     elpd_fd <- sub_lppd(fd)
     if (length(elpd_fd) == n && !anyNA(elpd_fd[idx])) {
-      return(list(elpd = elpd_fd, source = "exact"))
+      return(list(elpd = elpd_fd, source = "folds"))
     }
     message("The LOO-CV results of projpred along the full-data predictor ",
             "ranking do not fit the validated elpd, so the search overfit ",
@@ -927,11 +927,12 @@ projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
     attr(out, "ndraws_prj") <- nrow(ll)
     attr(out, "cv_method") <- vsel$cv_method
     attr(out, "nterms") <- nterms
-    # projpred's results exist only for the subsample, and both elpd values
-    # have the same fast LOO approximation, so the approximation of the
-    # difference is 0
+    # the approximation of the pointwise difference: "folds", 0 (both elpd
+    # values have the fast LOO approximation); "psis", 0 (the elpd without
+    # validated search is the approximation); "loo", the LOO minus the
+    # approximation
     nv <- overfit_nonvalidated_elpd(vsel, loo_is, nterms, idx, sub_lppd)
-    d_approx <- if (nv$source == "exact") rep(0, n) else nv$elpd - approx
+    d_approx <- if (nv$source == "folds") rep(0, n) else nv$elpd - approx
     attr(out, "search_overfit") <- search_overfit(nv$elpd, elpd, idx,
                                                   d_approx = d_approx)
     attr(out, "search_overfit_source") <- nv$source
@@ -1023,8 +1024,8 @@ print_projpred_loo_header <- function(x, cv, obs, sfx, digits = 1) {
     ss_se <- overfit["subsampling SE"]
     nv_txt <- switch(
       attr(x, "search_overfit_source") %||% "loo",
-      exact = "LOO-CV along the full-data predictor ranking",
-      psis = "PSIS-LOO along the full-data predictor ranking",
+      folds = "LOO-CV with the projections in the folds",
+      psis = "PSIS-LOO CV with one projection",
       "elpd without validated search"
     )
     cat(paste0(
@@ -1864,8 +1865,9 @@ projection_par_names <- function(fit) {
 # parameters 'bsp_<coef>' and 'simo_<coef>1[k]' of the submodel 'fit_sub'.
 # projpred gives one coefficient per level above the first, named by the
 # level (for example 'b_mo(x)2' for the value 2 of an integer 'x' with
-# minimum 1). With b = sum(beta) / D and simo = beta / sum(beta),
-# b * D * cumsum(simo) equals cumsum(beta).
+# minimum 1). For a monotonic spline ('degree' 1 or 2), projpred gives one
+# coefficient per basis function, named 1, ..., D. With b = sum(beta) / D
+# and simo = beta / sum(beta), b * D * simo equals beta.
 # @param draws projected draws with the names of projpred
 projection_mo_draws <- function(draws, fit_sub) {
   nms <- colnames(draws)
@@ -1897,9 +1899,13 @@ projection_mo_draws <- function(draws, fit_sub) {
       stop2("Terms with more than one mo() call are not supported: ",
             spf$term[i], ".")
     }
-    # the levels above the first, as in get_mo_values()
-    x <- eval2(get_sp_term(call)$term, fit_sub$data)
-    if (is.ordered(x)) {
+    # the levels above the first, as in get_mo_values(), or the columns
+    # 1, ..., D of the basis of a monotonic spline ('degree' 1 or 2)
+    term <- get_sp_term(call)
+    x <- eval2(term$term, fit_sub$data)
+    if (isTRUE(term$degree > 0L)) {
+      lvls <- seq_len(attr(get_mo_values(term, fit_sub$data), "max"))
+    } else if (is.ordered(x)) {
       lvls <- levels(x)[-1]
     } else {
       lvls <- min(x) + seq_len(max(x) - min(x))
