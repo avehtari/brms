@@ -1247,11 +1247,6 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     stop2("as_brmsfit() has no approximation of the lost signal for ",
           "family '", fam_ref, "'.")
   }
-  # TODO: remove the option after the comparison of the two methods
-  disp_method <- getOption("brms.projection_disp", "kl")
-  if (!disp_method %in% c("kl", "moment")) {
-    stop2("Option 'brms.projection_disp' must be \"kl\" or \"moment\".")
-  }
   ndr <- nrow(draws)
   a <- rep(0, ndr)
   b <- rep(1, ndr)
@@ -1370,9 +1365,8 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     if (!is.null(disp_nm)) {
       m_new <- inv_link(a[s] + b[s] * u + offs, link)
       disp[s] <- lost_signal_disp(
-        fam_sub$family, disp_method, mu_nodes = mu_nodes, w = gh$w,
-        m_new = m_new, disp_ref = disp_ref[s], wobs = wobs, trials = trials,
-        log_link = link == "log", d = d
+        fam_sub$family, mu_nodes = mu_nodes, w = gh$w, m_new = m_new,
+        disp_ref = disp_ref[s], wobs = wobs, trials = trials
       )
     }
   }
@@ -1401,21 +1395,20 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     }
   }
   if (fam_sub$family == "weibull") {
-    # log(y) = log(scale) + G / k with a Gumbel variable G; the moment match
-    # gives the variance of log(y) with the lost signal and keeps E log(y)
-    # (brms parameterizes weibull by the mean scale * gamma(1 + 1 / k))
+    # log(y) = log(scale) + G / k with a Gumbel variable G; the start values
+    # of the KL fit match the variance of log(y) with the lost signal and
+    # keep E log(y) (brms parameterizes weibull by the mean
+    # scale * gamma(1 + 1 / k))
     k <- draws[, "shape"]
     k_new <- pi / sqrt(6 * (pi^2 / (6 * k^2) + lost_sd^2))
     euler <- -digamma(1)
     a <- (lgamma(1 + 1 / k_new) + euler / k_new) -
       (lgamma(1 + 1 / k) + euler / k)
-    if (disp_method == "kl") {
-      for (s in which(lost_sd > 0)) {
-        ak <- weibull_lost_kl(eta[s, ], k[s], lost_sd[s], gh, wobs,
-                              start = c(a[s], log(k_new[s])))
-        a[s] <- ak[1]
-        k_new[s] <- ak[2]
-      }
+    for (s in which(lost_sd > 0)) {
+      ak <- weibull_lost_kl(eta[s, ], k[s], lost_sd[s], gh, wobs,
+                            start = c(a[s], log(k_new[s])))
+      a[s] <- ak[1]
+      k_new[s] <- ak[2]
     }
     draws[, "b_Intercept"] <- draws[, "b_Intercept"] + a
     draws[, "shape"] <- k_new
@@ -1454,34 +1447,20 @@ weibull_lost_kl <- function(eta, k_ref, d, gh, wobs, start) {
 }
 
 # overdispersion parameter of one draw of the submodel: 'shape' of
-# negbinomial or 'phi' of the beta-binomial families
-# With method "kl", it minimizes the KL divergence from the integrated
-# predictive distribution (the mixture over the Gauss-Hermite nodes of the
-# reference family, without zero-inflation) to the submodel with the means
-# 'm_new'. With method "moment", it matches the variance of the integrated
-# means, averaged over the observations.
+# negbinomial or 'phi' of the beta-binomial families that minimizes the KL
+# divergence from the integrated predictive distribution (the mixture over
+# the Gauss-Hermite nodes of the reference family, without zero-inflation)
+# to the submodel with the means 'm_new', summed over the observations
 # @param family_sub the family name of the submodel
 # @param mu_nodes list of the means at the Gauss-Hermite nodes
 # @param w the Gauss-Hermite weights
 # @param m_new the means of the submodel
 # @param disp_ref the parameter of the reference draw (NULL for poisson and
 #   binomial)
-lost_signal_disp <- function(family_sub, method, mu_nodes, w, m_new,
-                             disp_ref, wobs, trials, log_link, d) {
+lost_signal_disp <- function(family_sub, mu_nodes, w, m_new, disp_ref,
+                             wobs, trials) {
   eps <- 1e-12
-  pbar <- Reduce(`+`, Map(`*`, w, mu_nodes))
   if (family_sub == "negbinomial") {
-    inv_ref <- if (is.null(disp_ref)) 0 else 1 / disp_ref
-    if (method == "moment") {
-      r <- if (log_link) {
-        expm1(d^2)
-      } else {
-        vbar <- Reduce(`+`, Map(function(wj, m) wj * m^2, w, mu_nodes)) -
-          pbar^2
-        sum(wobs * pmax(vbar, 0)) / sum(wobs * pmax(pbar, eps)^2)
-      }
-      return(1 / max(inv_ref + (1 + inv_ref) * r, 1e-10))
-    }
     # the counts that hold almost all of the integrated distribution
     mmax <- do.call(pmax, mu_nodes)
     ymax <- if (is.null(disp_ref)) {
@@ -1505,15 +1484,7 @@ lost_signal_disp <- function(family_sub, method, mu_nodes, w, m_new,
     }
     return(exp(optimize(loss, c(log(1e-4), log(1e10)), tol = 1e-8)$minimum))
   }
-  # beta-binomial families: rho = 1 / (1 + phi)
-  rho0 <- if (is.null(disp_ref)) 0 else 1 / (1 + disp_ref)
-  if (method == "moment") {
-    vbar <- Reduce(`+`, Map(function(wj, m) wj * m^2, w, mu_nodes)) - pbar^2
-    pq <- pmax(pbar * (1 - pbar), eps)
-    r <- sum(wobs * pmax(vbar, 0)) / sum(wobs * pq)
-    rho <- min(max(rho0 + (1 - rho0) * r, 1e-10), 1 - 1e-10)
-    return(1 / rho - 1)
-  }
+  # beta-binomial families
   idx <- rep(seq_along(trials), trials + 1)
   y <- sequence(trials + 1) - 1
   dens_ref <- function(m) {
