@@ -1185,6 +1185,19 @@ test_that("as_brmsfit() holds the lost signal of cumulative models", {
   ep <- unclass(projpred::proj_epred(prj))[keep, , , drop = FALSE]
   expect_lt(max(abs(posterior_epred(fit_prj) - ep)), 0.02)
   expect_lpd_lost(fit_prj, prj)
+  # cloglog: no closed form, so (a, b) are fitted for each draw
+  fit_cc <- ref_fit_draws(yo ~ x1 + x2, dat, cumulative("cloglog"), cf = cf)
+  prj <- project_lost(fit_cc, "x1", seed = 24)
+  fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+  keep <- fit_prj$projpred$draw_ids_prj
+  expect_true(all(fit_prj$projpred$lost_signal$b < 1))
+  # (a and b of an asymmetric link fit the integrated probabilities less
+  # well than for the logit link)
+  ep <- unclass(projpred::proj_epred(prj))[keep, , , drop = FALSE]
+  err <- abs(posterior_epred(fit_prj) - ep)
+  expect_lt(mean(err), 0.01)
+  expect_lt(max(err), 0.05)
+  expect_lpd_lost(fit_prj, prj)
 })
 
 test_that("as_brmsfit() holds the lost signal with the logit link", {
@@ -1316,6 +1329,121 @@ test_that("the KL fits of the lost signal give the reference values at d = 0", {
   # with a lost signal, the shape is smaller than without it
   ak <- brms:::weibull_lost_kl(k_ref = 2, d = 0.5, gh = gh)
   expect_lt(ak[2], 2)
+  # the derivatives of the inverse links
+  x <- c(-3, -0.5, 0.4, 2.5)
+  for (link in c("identity", "log", "sqrt", "logit", "probit",
+                 "probit_approx", "cauchit", "cloglog", "softplus",
+                 "squareplus", "softit")) {
+    h <- 1e-6
+    num <- (brms:::inv_link(x + h, link) - brms:::inv_link(x - h, link)) /
+      (2 * h)
+    expect_equal(brms:::dinv_link(x, link), num, tolerance = 1e-6,
+                 info = link)
+  }
+})
+
+test_that("the per-draw fit of the lost signal finds the KL optimum", {
+  gh <- brms:::gauss_hermite_normal()
+  u <- seq(-2, 2, length.out = 30)
+  offs <- rep(c(0, 0.5), 15)
+  w30 <- rep(1, 30)
+  thres <- c(-1, 0.2, 1.1)
+  d <- 0.8
+  # the integrated means of the draw with the lost signal
+  cat_pr <- function(e, link) {
+    cdf <- brms:::inv_link(outer(-e, thres, "+"), link)
+    cbind(cdf, 1) - cbind(0, cdf)
+  }
+  gh_mean <- function(f) Reduce(`+`, Map(function(w, x) w * f(x), gh$w, gh$x))
+  cases <- list(
+    list(type = "ordinal", link = "cloglog", u = u,
+         pbar = gh_mean(function(x) cat_pr(u + offs + d * x, "cloglog"))),
+    list(type = "binary", link = "cauchit", u = u,
+         pbar = gh_mean(function(x)
+           brms:::inv_link(u + offs + d * x, "cauchit"))),
+    list(type = "counts", link = "sqrt", u = u + 3,
+         pbar = gh_mean(function(x)
+           brms:::inv_link(u + 3 + offs + d * x, "sqrt")))
+  )
+  for (cs in cases) {
+    loss_ab <- function(p, deriv = FALSE) {
+      brms:::lost_signal_loss_ab(p, cs$type, u = cs$u, offs = offs,
+                                 wt = w30, pbar = cs$pbar, link = cs$link,
+                                 thres = thres, deriv = deriv)
+    }
+    # the gradient against finite differences of the loss
+    p0 <- c(0.1, 0.8)
+    h <- 1e-5
+    num <- vapply(1:2, function(j) {
+      e <- replace(c(0, 0), j, h)
+      (loss_ab(p0 + e)$loss - loss_ab(p0 - e)$loss) / (2 * h)
+    }, numeric(1))
+    expect_equal(loss_ab(p0, deriv = TRUE)$grad, num, tolerance = 1e-6,
+                 info = cs$type)
+    # the scoring converges to the optimum of a tight BFGS fit
+    ab <- brms:::lost_signal_fit_ab(cs$type, cs$u, offs, w30, cs$pbar,
+                                    cs$link, start = c(0, 1), thres = thres)
+    expect_equal(attr(ab, "method"), "scoring", info = cs$type)
+    # (a wrong Fisher information makes the scoring slow)
+    expect_lte(attr(ab, "iter"), 10)
+    o <- optim(c(0, 0), function(lp) loss_ab(c(lp[1], exp(lp[2])))$loss,
+               method = "BFGS", control = list(reltol = 1e-14, maxit = 1000))
+    expect_equal(as.vector(ab), c(o$par[1], exp(o$par[2])),
+                 tolerance = 1e-4, info = cs$type)
+    expect_lte(loss_ab(ab)$loss, o$value + 1e-8)
+    # the lost signal makes the slope smaller
+    expect_lt(ab[2], 1)
+    # without the lost signal (pbar are the means of the draw): c(0, 1)
+    pbar0 <- switch(cs$type,
+      ordinal = cat_pr(u + offs, cs$link),
+      brms:::inv_link(cs$u + offs, cs$link)
+    )
+    ab0 <- brms:::lost_signal_fit_ab(cs$type, cs$u, offs, w30, pbar0,
+                                     cs$link, start = c(0.5, 2),
+                                     thres = thres)
+    expect_equal(as.vector(ab0), c(0, 1), tolerance = 1e-6, info = cs$type)
+    # there, the Fisher information is the Hessian of the loss
+    loss0 <- function(p, deriv = FALSE) {
+      brms:::lost_signal_loss_ab(p, cs$type, u = cs$u, offs = offs,
+                                 wt = w30, pbar = pbar0, link = cs$link,
+                                 thres = thres, deriv = deriv)
+    }
+    hess <- sapply(1:2, function(j) {
+      e <- replace(c(0, 0), j, h)
+      (loss0(c(0, 1) + e, TRUE)$grad - loss0(c(0, 1) - e, TRUE)$grad) /
+        (2 * h)
+    })
+    expect_equal(loss0(c(0, 1), TRUE)$info, hess, tolerance = 1e-5,
+                 info = cs$type)
+  }
+  # a constant linear predictor (a submodel with only the intercept)
+  # identifies only a + b * u, so b stays 1
+  # (u = eta - offsets is constant only up to rounding)
+  offs_r <- withr::with_seed(5, log(runif(30, 0.5, 2)))
+  u_c <- (0.3 + offs_r) - offs_r
+  pbar_c <- gh_mean(function(x)
+    brms:::inv_link(0.3 + offs_r + d * x, "cloglog"))
+  ab <- brms:::lost_signal_fit_ab("binary", u_c, offs_r, w30, pbar_c,
+                                  "cloglog", start = c(0.2, 0.7))
+  expect_equal(attr(ab, "method"), "scoring")
+  expect_equal(ab[2], 1)
+  a_opt <- optimize(function(a) {
+    brms:::lost_signal_loss_ab(c(a, 1), "binary", u = u_c, offs = offs_r,
+                               wt = w30, pbar = pbar_c, link = "cloglog",
+                               deriv = FALSE)$loss
+  }, c(-3, 3), tol = 1e-10)$minimum
+  expect_equal(ab[1], a_opt, tolerance = 1e-5)
+  # ordinal with one threshold: only a + b * theta is identified
+  cdf1 <- function(e) brms:::inv_link(-e + 0.4, "cloglog")
+  pbar1 <- gh_mean(function(x) cbind(cdf1(d * x), 1 - cdf1(d * x)))
+  ab <- brms:::lost_signal_fit_ab("ordinal", rep(0, 30), rep(0, 30), w30,
+                                  matrix(pbar1, 30, 2, byrow = TRUE),
+                                  "cloglog", start = c(0.2, 0.7),
+                                  thres = 0.4)
+  expect_equal(attr(ab, "method"), "scoring")
+  expect_equal(ab[2], 1)
+  expect_equal(brms:::inv_link(ab[1] + 0.4, "cloglog"), pbar1[1],
+               tolerance = 1e-6)
 })
 
 test_that("as_brmsfit() of a latent vsel with the lost signal stores the LOO", {
