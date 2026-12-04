@@ -243,7 +243,10 @@ Each projected draw comes from one draw of the reference model
   means of the submodel on the data of the reference model. For the
   probit link of binary and ordinal families (without offsets),
   \eqn{a = 0} and \eqn{b = 1 / \sqrt{1 + d^2}}; for the log link of count
-  families, \eqn{a = d^2 / 2} and \eqn{b = 1}. These are exact.
+  families, \eqn{a = d^2 / 2} and \eqn{b = 1}. These are exact. For the
+  logit link (without offsets), \eqn{a = 0} and
+  \eqn{b = 1 / \sqrt{1 + \pi d^2 / 8}} (the probit approximation of the
+  logistic function).
   \item \code{poisson} becomes \code{negbinomial}, \code{binomial}
   becomes \code{beta_binomial}, and \code{zero_inflated_binomial} becomes
   \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
