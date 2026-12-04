@@ -223,6 +223,44 @@ Each projected draw comes from one draw of the reference model
   reference draw minus the projected intercept.
   }
 
+  \pkg{projpred} versions with the argument \code{latent_lost} of
+  \code{\link[projpred:extend_family]{extend_family}} integrate the
+  response-scale results of a submodel over the signal of the reference
+  model that the submodel does not predict (the lost signal), as Gaussian
+  noise on the latent scale with the SD \eqn{d} of each projected draw
+  (element \code{lost_sd} of the projection). \code{as_brmsfit} then
+  changes the submodel so that its predictive distribution approximates
+  the integrated one:
+  \itemize{
+  \item The linear predictor \eqn{\eta} (without offsets) of each draw
+  becomes \eqn{a + b \eta}: the intercept \eqn{\alpha} becomes
+  \eqn{a + b \alpha}, and the other coefficients, the group-level effects
+  and SDs and the smooth-term parameters are multiplied by \eqn{b}. For
+  \code{cumulative}, each threshold \eqn{\theta_k} becomes
+  \eqn{a + b \theta_k}. \eqn{a} and \eqn{b} minimize the Kullback-Leibler divergence
+  from the means of the integrated predictive distribution (Gauss-Hermite
+  quadrature) to the means of the submodel on the data of the reference
+  model. For the probit link of binary and ordinal families (without
+  offsets), \eqn{a = 0} and \eqn{b = 1 / \sqrt{1 + d^2}}; for the log
+  link of count families, \eqn{a = d^2 / 2} and \eqn{b = 1}. These are
+  exact.
+  \item \code{poisson} becomes \code{negbinomial}, \code{binomial}
+  becomes \code{beta_binomial}, and \code{zero_inflated_binomial} becomes
+  \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
+  \code{phi} of each draw gives the variance that the lost signal adds,
+  averaged over the observations. For \code{negbinomial} and the
+  beta-binomial families of the reference model, it is added to the
+  variance of the reference draw.
+  \item \code{weibull} (log link only): \code{shape} and the intercept
+  give the variance and the mean of the logarithm of the response with
+  the lost signal.
+  }
+  \code{as_brmsfit} gives a message and keeps the submodel without the
+  lost signal for \code{weibull} with other links and for
+  \code{binomial} with the log link. The stored validated elpd is the
+  elpd of \pkg{projpred}; the LOO without validated search uses the
+  approximation.
+
   If \code{latent} of the \code{vsel} method differs from the projection
   approach of the search, \code{as_brmsfit} makes a new reference model
   with \code{get_refmodel} and projects onto the first \code{nterms}
