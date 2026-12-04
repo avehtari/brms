@@ -1398,10 +1398,23 @@ test_that("the per-draw fit of the lost signal finds the KL optimum", {
                                      cs$link, start = c(0.5, 2),
                                      thres = thres)
     expect_equal(as.vector(ab0), c(0, 1), tolerance = 1e-6, info = cs$type)
+    # there, the Fisher information is the Hessian of the loss
+    loss0 <- function(p, deriv = FALSE) {
+      brms:::lost_signal_loss_ab(p, cs$type, u = cs$u, offs = offs,
+                                 wt = w30, pbar = pbar0, link = cs$link,
+                                 thres = thres, deriv = deriv)
+    }
+    hess <- sapply(1:2, function(j) {
+      e <- replace(c(0, 0), j, h)
+      (loss0(c(0, 1) + e, TRUE)$grad - loss0(c(0, 1) - e, TRUE)$grad) /
+        (2 * h)
+    })
+    expect_equal(loss0(c(0, 1), TRUE)$info, hess, tolerance = 1e-5,
+                 info = cs$type)
   }
   # a constant linear predictor (a submodel with only the intercept)
-  # identifies only a + b * u, so b stays 1; u = eta - offsets is constant
-  # only up to rounding
+  # identifies only a + b * u, so b stays 1
+  # (u = eta - offsets is constant only up to rounding)
   offs_r <- withr::with_seed(5, log(runif(30, 0.5, 2)))
   u_c <- (0.3 + offs_r) - offs_r
   pbar_c <- gh_mean(function(x)
@@ -1410,6 +1423,12 @@ test_that("the per-draw fit of the lost signal finds the KL optimum", {
                                   "cloglog", start = c(0.2, 0.7))
   expect_equal(attr(ab, "method"), "scoring")
   expect_equal(ab[2], 1)
+  a_opt <- optimize(function(a) {
+    brms:::lost_signal_loss_ab(c(a, 1), "binary", u = u_c, offs = offs_r,
+                               wt = w30, pbar = pbar_c, link = "cloglog",
+                               deriv = FALSE)$loss
+  }, c(-3, 3), tol = 1e-10)$minimum
+  expect_equal(ab[1], a_opt, tolerance = 1e-5)
   # ordinal with one threshold: only a + b * theta is identified
   cdf1 <- function(e) brms:::inv_link(-e + 0.4, "cloglog")
   pbar1 <- gh_mean(function(x) cbind(cdf1(d * x), 1 - cdf1(d * x)))

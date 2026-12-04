@@ -1436,7 +1436,7 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
 # means 'pbar' to the means of the submodel with the linear predictor
 # a + b * u + offs (ordinal: the thresholds a + b * thres and the linear
 # predictor b * u + offs)
-# Fisher scoring with step halving needs few iterations; if it fails, BFGS
+# Fisher scoring with step halving needs few iterations. If it fails, BFGS
 # on (a, log(b)) minimizes the same loss.
 # @param type "binary" (Bernoulli loss), "counts" (Poisson loss) or
 #   "ordinal" (categorical loss)
@@ -1458,10 +1458,11 @@ lost_signal_fit_ab <- function(type, u, offs, wt, pbar, link, start,
                                thres = NULL, maxit = 50L, tol = 1e-10) {
   type <- match.arg(type, c("binary", "counts", "ordinal"))
   wt_sum <- sum(wt)
-  # A constant u (a submodel with only the intercept; u = eta - offsets is
-  # constant up to rounding) identifies only a + b * u for binary and
-  # counts, and a + b * theta for ordinal with one threshold, so b = 1.
-  u_const <- diff(range(u)) <= 1e-10 * max(1, abs(u))
+  # for binary and counts (ordinal: one threshold), a constant u identifies
+  # only a + b * u, so b = 1
+  # (u = eta - offsets of a submodel with only the intercept is constant
+  # up to rounding)
+  u_const <- isTRUE(diff(range(u)) <= 1e-10 * max(1, abs(u)))
   fix_b <- u_const && (type != "ordinal" || length(thres) == 1L)
   if (fix_b) {
     start[2] <- 1
@@ -1485,8 +1486,8 @@ lost_signal_fit_ab <- function(type, u, offs, wt, pbar, link, start,
       if (is_try_error(step) || !all(is.finite(step))) {
         break
       }
-      # the Newton decrement (twice the decrease of a quadratic loss); it is
-      # negative only if rounding makes the information indefinite
+      # the Newton decrement (twice the decrease of a quadratic loss)
+      # (negative only if rounding makes the information indefinite)
       dec <- sum(step * cur$grad)
       if (!(dec >= 0)) {
         break
@@ -1539,8 +1540,7 @@ lost_signal_fit_ab <- function(type, u, offs, wt, pbar, link, start,
 }
 
 # the loss of lost_signal_fit_ab(), its gradient and its Fisher information
-# at p = c(a, b)
-# The derivatives are 0 where the loss clamps the means.
+# at p = c(a, b), with derivatives 0 where the loss clamps the means
 # @param p c(a, b)
 # @param type,u,offs,wt,pbar,link,thres as in lost_signal_fit_ab()
 # @param deriv also compute the gradient and the Fisher information?
