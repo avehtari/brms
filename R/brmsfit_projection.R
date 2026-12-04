@@ -1305,18 +1305,8 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     cdf <- inv_link(outer(-et, th, "+"), link)
     cbind(cdf, 1) - cbind(0, cdf)
   }
-  # (a, log(b)) that minimize 'loss', starting from 'start'; NULL if the
-  # optimization fails
-  fit_ab <- function(loss, start) {
-    o <- try(optim(start, loss, method = "BFGS",
-                   control = list(reltol = 1e-12, maxit = 500)),
-             silent = TRUE)
-    if (is_try_error(o) || o$convergence != 0 || !all(is.finite(o$par))) {
-      return(NULL)
-    }
-    o$par
-  }
-  start <- c(0, 0)
+  # the start of the fit of (a, b): the result of the previous fitted draw
+  start <- c(0, 1)
   n_failed <- 0L
   for (s in seq_len(ndr)) {
     d <- lost_sd[s]
@@ -1326,7 +1316,7 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     }
     e <- eta[s, ]
     u <- e - offs
-    loss <- NULL
+    fit_type <- NULL
     nodes <- lapply(gh$x, function(x) e + d * x)
     if (ordinal) {
       thres <- draws[s, thres_nms]
@@ -1336,10 +1326,8 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
       }
       pbar <- Reduce(`+`, Map(function(w, x) w * cat_probs(thres, x),
                               gh$w, nodes))
-      loss <- function(p) {
-        pr <- cat_probs(exp(p[2]) * thres + p[1], exp(p[2]) * u + offs)
-        -sum(wobs * pbar * log(pmax(pr, eps)))
-      }
+      fit_type <- "ordinal"
+      wt <- wobs
     } else {
       # (means outside the support, for example from the log link of a
       # binary family, are set to its bounds)
@@ -1354,33 +1342,25 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
         # exp(eta + d^2 / 2) is the mean
         a[s] <- d^2 / 2
       } else {
+        fit_type <- if (binary) "binary" else "counts"
         wt <- wobs * trials
-        loss <- if (binary) {
-          function(p) {
-            m <- inv_link(p[1] + exp(p[2]) * u + offs, link)
-            m <- pmin(pmax(m, eps), 1 - eps)
-            -sum(wt * (pbar * log(m) + (1 - pbar) * log(1 - m)))
-          }
-        } else {
-          function(p) {
-            m <- pmax(inv_link(p[1] + exp(p[2]) * u + offs, link), eps)
-            sum(wt * (m - pbar * log(m)))
-          }
-        }
       }
     }
-    if (!is.null(loss)) {
-      ab <- fit_ab(loss, start)
+    if (!is.null(fit_type)) {
+      ab <- lost_signal_fit_ab(
+        fit_type, u = u, offs = offs, wt = wt, pbar = pbar, link = link,
+        start = start, thres = if (ordinal) thres
+      )
       if (is.null(ab)) {
         # the probit approximation of the logistic function for the logit
         # link, otherwise no change
         n_failed <- n_failed + 1L
-        ab <- c(0, if (link == "logit") -0.5 * log1p(pi * d^2 / 8) else 0)
+        ab <- c(0, if (link == "logit") 1 / sqrt(1 + pi * d^2 / 8) else 1)
       } else {
         start <- ab
       }
       a[s] <- ab[1]
-      b[s] <- exp(ab[2])
+      b[s] <- ab[2]
     }
     if (!is.null(disp_nm)) {
       disp[s] <- lost_signal_disp(
@@ -1444,6 +1424,149 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     draws[, "shape"] <- k_new
   }
   list(draws = draws, a = a, b = b)
+}
+
+# (a, b) of one draw that minimize the KL divergence from the Gauss-Hermite
+# means 'pbar' to the means of the submodel with the linear predictor
+# a + b * u + offs (ordinal: the thresholds a + b * thres and the linear
+# predictor b * u + offs)
+# Fisher scoring with step halving needs few iterations; if it fails, BFGS
+# on (a, log(b)) minimizes the same loss.
+# @param type "binary" (Bernoulli loss), "counts" (Poisson loss) or
+#   "ordinal" (categorical loss)
+# @param u the linear predictor of the draw without offsets
+# @param offs the offsets
+# @param wt the weights of the observations (with the trials for "binary"
+#   and "counts")
+# @param pbar the integrated means (for "ordinal" the matrix of the
+#   integrated category probabilities)
+# @param link the link function
+# @param start c(a, b) to start from
+# @param thres the thresholds of the draw (only for "ordinal")
+# @return c(a, b), or NULL if both fits fail
+lost_signal_fit_ab <- function(type, u, offs, wt, pbar, link, start,
+                               thres = NULL, maxit = 50L, tol = 1e-9) {
+  type <- match.arg(type, c("binary", "counts", "ordinal"))
+  eps <- 1e-12
+  # the loss, its gradient and the Fisher information at p = c(a, b)
+  eval_ab <- function(p, deriv = TRUE) {
+    if (type == "ordinal") {
+      # z = theta' - eta' with dz/da = 1 and dz/db = theta - u
+      z <- outer(-(p[2] * u + offs), p[1] + p[2] * thres, "+")
+      cdf <- inv_link(z, link)
+      pr <- pmax(cbind(cdf, 1) - cbind(0, cdf), eps)
+      loss <- -sum(wt * pbar * log(pr))
+      if (!deriv) {
+        return(list(loss = loss))
+      }
+      dens <- dinv_link(z, link)
+      dens_b <- dens * outer(-u, thres, "+")
+      da <- cbind(dens, 0) - cbind(0, dens)
+      db <- cbind(dens_b, 0) - cbind(0, dens_b)
+      r <- wt * pbar / pr
+      q <- wt / pr
+      grad <- -c(sum(r * da), sum(r * db))
+      iab <- sum(q * da * db)
+      info <- matrix(c(sum(q * da^2), iab, iab, sum(q * db^2)), 2)
+    } else {
+      eta <- p[1] + p[2] * u + offs
+      m <- inv_link(eta, link)
+      if (type == "binary") {
+        m <- pmin(pmax(m, eps), 1 - eps)
+        loss <- -sum(wt * (pbar * log(m) + (1 - pbar) * log1p(-m)))
+        v <- m * (1 - m)
+      } else {
+        m <- pmax(m, eps)
+        loss <- sum(wt * (m - pbar * log(m)))
+        v <- m
+      }
+      if (!deriv) {
+        return(list(loss = loss))
+      }
+      dens <- dinv_link(eta, link)
+      r <- wt * (m - pbar) / v * dens
+      q <- wt * dens^2 / v
+      grad <- c(sum(r), sum(r * u))
+      iab <- sum(q * u)
+      info <- matrix(c(sum(q), iab, iab, sum(q * u^2)), 2)
+    }
+    list(loss = loss, grad = grad, info = info)
+  }
+  p <- start
+  cur <- eval_ab(p)
+  converged <- FALSE
+  if (is.finite(cur$loss) && p[2] > 0) {
+    for (it in seq_len(maxit)) {
+      # (the small ridge keeps the step defined if u is constant)
+      info <- cur$info + diag(1e-10 * max(diag(cur$info), 1e-300), 2)
+      step <- try(solve(info, cur$grad), silent = TRUE)
+      if (is_try_error(step) || !all(is.finite(step))) {
+        break
+      }
+      if (max(abs(step)) < tol) {
+        converged <- TRUE
+        break
+      }
+      t <- 1
+      new <- NULL
+      while (t > 1e-8) {
+        p_new <- p - t * step
+        if (p_new[2] > 0) {
+          new <- eval_ab(p_new)
+          # (the tolerance allows for rounding near the optimum)
+          if (is.finite(new$loss) &&
+              new$loss <= cur$loss + 1e-12 * abs(cur$loss)) {
+            break
+          }
+        }
+        new <- NULL
+        t <- t / 2
+      }
+      if (is.null(new)) {
+        break
+      }
+      p <- p_new
+      cur <- new
+    }
+  }
+  if (converged && all(is.finite(p))) {
+    return(p)
+  }
+  start <- c(start[1], log(max(start[2], 1e-3)))
+  o <- try(optim(start, function(lp) eval_ab(c(lp[1], exp(lp[2])),
+                                             deriv = FALSE)$loss,
+                 method = "BFGS", control = list(reltol = 1e-12, maxit = 500)),
+           silent = TRUE)
+  if (is_try_error(o) || o$convergence != 0 || !all(is.finite(o$par))) {
+    return(NULL)
+  }
+  c(o$par[1], exp(o$par[2]))
+}
+
+# derivative of the inverse link function
+# @param x an array of arbitrary dimension
+# @param link a character string defining the link
+dinv_link <- function(x, link) {
+  switch(link,
+    identity = x * 0 + 1,
+    log = exp(x),
+    sqrt = 2 * x,
+    logit = {
+      m <- inv_logit(x)
+      m * (1 - m)
+    },
+    probit = dnorm(x),
+    probit_approx = dnorm(x),
+    cauchit = dcauchy(x),
+    cloglog = exp(x - exp(x)),
+    softplus = inv_logit(x),
+    squareplus = (1 + x / sqrt(x^2 + 4)) / 2,
+    {
+      # central difference for the other links
+      h <- 1e-6 * pmax(abs(x), 1)
+      (inv_link(x + h, link) - inv_link(x - h, link)) / (2 * h)
+    }
+  )
 }
 
 # shift 'a' of the log mean and shape 'k' of the weibull distribution that

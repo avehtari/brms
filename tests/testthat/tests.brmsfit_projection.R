@@ -1181,6 +1181,19 @@ test_that("as_brmsfit() holds the lost signal of cumulative models", {
   ep <- unclass(projpred::proj_epred(prj))[keep, , , drop = FALSE]
   expect_lt(max(abs(posterior_epred(fit_prj) - ep)), 0.02)
   expect_lpd_lost(fit_prj, prj)
+  # cloglog: no closed form, so (a, b) are fitted for each draw
+  fit_cc <- ref_fit_draws(yo ~ x1 + x2, dat, cumulative("cloglog"), cf = cf)
+  prj <- project_lost(fit_cc, "x1", seed = 24)
+  fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+  keep <- fit_prj$projpred$draw_ids_prj
+  expect_true(all(fit_prj$projpred$lost_signal$b < 1))
+  # (a and b of an asymmetric link fit the integrated probabilities less
+  # well than for the logit link)
+  ep <- unclass(projpred::proj_epred(prj))[keep, , , drop = FALSE]
+  err <- abs(posterior_epred(fit_prj) - ep)
+  expect_lt(mean(err), 0.01)
+  expect_lt(max(err), 0.05)
+  expect_lpd_lost(fit_prj, prj)
 })
 
 test_that("as_brmsfit() holds the lost signal with the logit link", {
@@ -1312,6 +1325,40 @@ test_that("the KL fits of the lost signal give the reference values at d = 0", {
   # with a lost signal, the shape is smaller than without it
   ak <- brms:::weibull_lost_kl(k_ref = 2, d = 0.5, gh = gh)
   expect_lt(ak[2], 2)
+  # the fit of (a, b) gives c(0, 1) if 'pbar' are the means of the draw
+  u <- seq(-2, 2, length.out = 30)
+  offs <- rep(c(0, 0.5), 15)
+  w30 <- rep(1, 30)
+  thres <- c(-1, 0.2, 1.1)
+  cdf <- brms:::inv_link(outer(-(u + offs), thres, "+"), "cloglog")
+  pr <- cbind(cdf, 1) - cbind(0, cdf)
+  expect_equal(
+    brms:::lost_signal_fit_ab("ordinal", u, offs, w30, pr, "cloglog",
+                              start = c(0.5, 2), thres = thres),
+    c(0, 1), tolerance = 1e-6
+  )
+  expect_equal(
+    brms:::lost_signal_fit_ab("binary", u, offs, w30,
+                              brms:::inv_link(u + offs, "cauchit"),
+                              "cauchit", start = c(0.5, 2)),
+    c(0, 1), tolerance = 1e-6
+  )
+  expect_equal(
+    brms:::lost_signal_fit_ab("counts", u + 3, offs, w30,
+                              brms:::inv_link(u + 3 + offs, "sqrt"), "sqrt",
+                              start = c(0.5, 2)),
+    c(0, 1), tolerance = 1e-6
+  )
+  # the derivatives of the inverse links
+  x <- c(-3, -0.5, 0.4, 2.5)
+  for (link in c("identity", "log", "sqrt", "logit", "probit", "cauchit",
+                 "cloglog", "softplus", "squareplus", "softit")) {
+    h <- 1e-6
+    num <- (brms:::inv_link(x + h, link) - brms:::inv_link(x - h, link)) /
+      (2 * h)
+    expect_equal(brms:::dinv_link(x, link), num, tolerance = 1e-6,
+                 info = link)
+  }
 })
 
 test_that("as_brmsfit() of a latent vsel with the lost signal stores the LOO", {
