@@ -236,30 +236,34 @@ Each projected draw comes from one draw of the reference model
   becomes \eqn{a + b \eta}: the intercept \eqn{\alpha} becomes
   \eqn{a + b \alpha}, and the other coefficients, the group-level effects
   and SDs and the smooth-term parameters are multiplied by \eqn{b}. For
-  \code{cumulative}, each threshold \eqn{\theta_k} becomes
-  \eqn{a + b \theta_k}. \eqn{a} and \eqn{b} minimize the Kullback-Leibler divergence
-  from the means of the integrated predictive distribution (Gauss-Hermite
-  quadrature) to the means of the submodel on the data of the reference
-  model. For the probit link of binary and ordinal families (without
-  offsets), \eqn{a = 0} and \eqn{b = 1 / \sqrt{1 + d^2}}; for the log
-  link of count families, \eqn{a = d^2 / 2} and \eqn{b = 1}. These are
-  exact.
+  \code{cumulative}, \eqn{\eta} becomes \eqn{b \eta} and each threshold
+  \eqn{\theta_k} becomes \eqn{a + b \theta_k}. \eqn{a} and \eqn{b}
+  minimize the Kullback-Leibler (KL) divergence from the means of the
+  integrated predictive distribution (Gauss-Hermite quadrature) to the
+  means of the submodel on the data of the reference model. For the
+  probit link of binary and ordinal families (without offsets),
+  \eqn{a = 0} and \eqn{b = 1 / \sqrt{1 + d^2}}; for the log link of count
+  families, \eqn{a = d^2 / 2} and \eqn{b = 1}. These are exact.
   \item \code{poisson} becomes \code{negbinomial}, \code{binomial}
   becomes \code{beta_binomial}, and \code{zero_inflated_binomial} becomes
   \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
-  \code{phi} of each draw gives the variance that the lost signal adds,
-  averaged over the observations. For \code{negbinomial} and the
-  beta-binomial families of the reference model, it is added to the
-  variance of the reference draw.
+  \code{phi} of each draw minimizes the KL divergence from the integrated
+  predictive distribution, summed over the observations of the reference
+  model. For \code{negbinomial} and the beta-binomial families of the
+  reference model, the integrated distribution includes the
+  \code{shape} or \code{phi} of the reference draw.
   \item \code{weibull} (log link only): \code{shape} and the intercept
   give the variance and the mean of the logarithm of the response with
   the lost signal.
   }
-  \code{as_brmsfit} gives a message and keeps the submodel without the
-  lost signal for \code{weibull} with other links and for
-  \code{binomial} with the log link. The stored validated elpd is the
-  elpd of \pkg{projpred}; the LOO without validated search uses the
-  approximation.
+  \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
+  reference model; for new data, the predictions use the same values, so
+  they are exact only for the closed forms. \code{as_brmsfit} gives a
+  message and keeps the submodel without the lost signal for
+  \code{weibull} with other links and for \code{binomial} with the log
+  link. The stored validated elpd is the elpd of \pkg{projpred}; the LOO
+  without validated search, and the in-sample lpd in \code{p_loo} of the
+  validated LOO, use the approximation.
 
   If \code{latent} of the \code{vsel} method differs from the projection
   approach of the search, \code{as_brmsfit} makes a new reference model

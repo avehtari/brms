@@ -208,30 +208,34 @@
 #'   becomes \eqn{a + b \eta}: the intercept \eqn{\alpha} becomes
 #'   \eqn{a + b \alpha}, and the other coefficients, the group-level effects
 #'   and SDs and the smooth-term parameters are multiplied by \eqn{b}. For
-#'   \code{cumulative}, each threshold \eqn{\theta_k} becomes
-#'   \eqn{a + b \theta_k}. \eqn{a} and \eqn{b} minimize the Kullback-Leibler divergence
-#'   from the means of the integrated predictive distribution (Gauss-Hermite
-#'   quadrature) to the means of the submodel on the data of the reference
-#'   model. For the probit link of binary and ordinal families (without
-#'   offsets), \eqn{a = 0} and \eqn{b = 1 / \sqrt{1 + d^2}}; for the log
-#'   link of count families, \eqn{a = d^2 / 2} and \eqn{b = 1}. These are
-#'   exact.
+#'   \code{cumulative}, \eqn{\eta} becomes \eqn{b \eta} and each threshold
+#'   \eqn{\theta_k} becomes \eqn{a + b \theta_k}. \eqn{a} and \eqn{b}
+#'   minimize the Kullback-Leibler (KL) divergence from the means of the
+#'   integrated predictive distribution (Gauss-Hermite quadrature) to the
+#'   means of the submodel on the data of the reference model. For the
+#'   probit link of binary and ordinal families (without offsets),
+#'   \eqn{a = 0} and \eqn{b = 1 / \sqrt{1 + d^2}}; for the log link of count
+#'   families, \eqn{a = d^2 / 2} and \eqn{b = 1}. These are exact.
 #'   \item \code{poisson} becomes \code{negbinomial}, \code{binomial}
 #'   becomes \code{beta_binomial}, and \code{zero_inflated_binomial} becomes
 #'   \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
-#'   \code{phi} of each draw gives the variance that the lost signal adds,
-#'   averaged over the observations. For \code{negbinomial} and the
-#'   beta-binomial families of the reference model, it is added to the
-#'   variance of the reference draw.
+#'   \code{phi} of each draw minimizes the KL divergence from the integrated
+#'   predictive distribution, summed over the observations of the reference
+#'   model. For \code{negbinomial} and the beta-binomial families of the
+#'   reference model, the integrated distribution includes the
+#'   \code{shape} or \code{phi} of the reference draw.
 #'   \item \code{weibull} (log link only): \code{shape} and the intercept
 #'   give the variance and the mean of the logarithm of the response with
 #'   the lost signal.
 #'   }
-#'   \code{as_brmsfit} gives a message and keeps the submodel without the
-#'   lost signal for \code{weibull} with other links and for
-#'   \code{binomial} with the log link. The stored validated elpd is the
-#'   elpd of \pkg{projpred}; the LOO without validated search uses the
-#'   approximation.
+#'   \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
+#'   reference model; for new data, the predictions use the same values, so
+#'   they are exact only for the closed forms. \code{as_brmsfit} gives a
+#'   message and keeps the submodel without the lost signal for
+#'   \code{weibull} with other links and for \code{binomial} with the log
+#'   link. The stored validated elpd is the elpd of \pkg{projpred}; the LOO
+#'   without validated search, and the in-sample lpd in \code{p_loo} of the
+#'   validated LOO, use the approximation.
 #'
 #'   If \code{latent} of the \code{vsel} method differs from the projection
 #'   approach of the search, \code{as_brmsfit} makes a new reference model
@@ -555,9 +559,8 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
     if (any(lost_sd > 0) && !is.null(lost_bad)) {
       message("The submodel does not include the signal of the reference ",
               "model that it does not predict (the lost signal of the ",
-              "latent projection), because brms has no approximation of it ",
-              "for ", lost_bad, ". Its log likelihood and predictions are ",
-              "narrower than those of projpred.")
+              "latent projection) for ", lost_bad, ". Its log likelihood ",
+              "and predictions differ from those of projpred.")
       lost_sd[] <- 0
     }
     if (any(lost_sd > 0)) {
@@ -1145,12 +1148,12 @@ projection_latent_draws <- function(draws, fit, family, ref_ids) {
   draws
 }
 
-# The lost signal of the latent projection: projpred integrates the
-# response-scale results of a latent submodel over e ~ N(0, d_s^2) on the
-# latent scale (element 'lost_sd' of the projection, one d_s per projected
-# draw). The functions below change the family and the draws of the brms
+# the lost signal of the latent projection: projpred integrates the
+# response-scale results of a latent submodel over e ~ N(0, d^2) on the
+# latent scale (element 'lost_sd' of the projection, one d per projected
+# draw); the functions below change the family and the draws of the brms
 # submodel so that its predictive distribution approximates the integrated
-# one without projpred.
+# one without projpred
 
 # the SDs of the lost signal of the projected draws 'keep' (zeros if the
 # projection has none, for example from projpred versions without it)
@@ -1170,16 +1173,14 @@ lost_signal_unsupported <- function(family) {
   fam <- family$family
   link <- family$link
   if (fam %in% c("gaussian", "lognormal")) {
-    # the projected 'sigma' holds the lost signal (projpred gives no lost
-    # signal for these families)
-    return(NULL)
+    return(paste0("family '", fam, "', whose projected 'sigma' holds it"))
   }
   if (fam == "weibull" && link != "log") {
     return(paste0("family 'weibull' with link '", link, "'"))
   }
-  if (fam %in% c("binomial", "zero_inflated_binomial") && link == "log") {
-    # the beta-binomial families have no log link
-    return(paste0("family '", fam, "' with link 'log'"))
+  if (fam == "binomial" && link == "log") {
+    return(paste0("family 'binomial' with link 'log' ('beta_binomial' has ",
+                  "no log link)"))
   }
   NULL
 }
@@ -1202,6 +1203,9 @@ lost_signal_family <- function(family) {
 # with 'n' nodes (as projpred): the eigenvalues of the Jacobi matrix are the
 # nodes, the squared first components of the eigenvectors the weights
 gauss_hermite_normal <- function(n = 10L) {
+  if (n == 1L) {
+    return(list(x = 0, w = 1))
+  }
   i <- seq_len(n - 1L)
   jac <- matrix(0, n, n)
   jac[cbind(i, i + 1L)] <- sqrt(i)
@@ -1210,14 +1214,18 @@ gauss_hermite_normal <- function(n = 10L) {
   list(x = e$values, w = e$vectors[1, ]^2)
 }
 
-# Change the draws of a latent submodel so that its predictive distribution
-# approximates the one of projpred with the lost signal. For each draw s
-# with lost-signal SD d, the linear predictor eta (without offsets) becomes
-# a + b * eta. (a, b) minimize the KL divergence from the Gauss-Hermite means
-# of the response (for cumulative: the category probabilities) to the means
-# of the submodel; for the probit link (binary and ordinal families) and
-# the log link (count families and weibull), they have closed forms.
-# Overdispersion parameters get the variance of the integrated means.
+# change the draws of a latent submodel so that its predictive distribution
+# approximates the one of projpred with the lost signal
+# For each draw with lost-signal SD d, the linear predictor eta (without
+# offsets) becomes a + b * eta, and for cumulative, each threshold theta
+# becomes a + b * theta. (a, b) minimize the KL divergence from the
+# Gauss-Hermite means of the response (for cumulative: the category
+# probabilities) to the means of the submodel on the data of the reference
+# model. The probit link without offsets (a = 0, b = 1 / sqrt(1 + d^2)) and
+# the log link of count families (a = d^2 / 2, b = 1) have closed forms. The
+# 'shape' (negbinomial) or 'phi' (beta-binomial families) minimizes the KL
+# divergence from the integrated predictive distribution; 'shape' of weibull
+# matches the variance of log(y).
 # @param draws draws of the submodel from projection_latent_draws() with the
 #   distributional parameters of the reference family
 # @param fit_sub the empty submodel fit (with the family of the result)
@@ -1230,11 +1238,24 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
   fam_ref <- family_ref$family
   fam_sub <- family(fit_sub)
   link <- fam_sub$link
+  binary <- fam_ref %in% c("bernoulli", "binomial", "beta_binomial",
+                           "zero_inflated_binomial",
+                           "zero_inflated_beta_binomial")
+  counts <- fam_ref %in% c("poisson", "negbinomial")
+  ordinal <- is_ordinal(fam_sub)
+  if (!(binary || counts || ordinal || fam_ref == "weibull")) {
+    stop2("as_brmsfit() has no approximation of the lost signal for ",
+          "family '", fam_ref, "'.")
+  }
+  # TODO: remove the option after the comparison of the two methods
+  disp_method <- getOption("brms.projection_disp", "kl")
+  if (!disp_method %in% c("kl", "moment")) {
+    stop2("Option 'brms.projection_disp' must be \"kl\" or \"moment\".")
+  }
   ndr <- nrow(draws)
   a <- rep(0, ndr)
   b <- rep(1, ndr)
   nms <- colnames(draws)
-  ordinal <- is_ordinal(fam_sub)
   thres_nms <- grep("^b_Intercept\\[", nms, value = TRUE)
   # (projection_formula() gives each submodel an intercept)
   if (!ordinal && !"b_Intercept" %in% nms) {
@@ -1257,27 +1278,37 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
   offs <- as.vector(sdata[["offsets"]] %||% rep(0, nobs))
   wobs <- as.vector(sdata[["weights"]] %||% rep(1, nobs))
   trials <- as.vector(sdata[["trials"]] %||% rep(1, nobs))
-  gh <- gauss_hermite_normal()
-  binary <- fam_ref %in% c("bernoulli", "binomial", "beta_binomial",
-                           "zero_inflated_binomial",
-                           "zero_inflated_beta_binomial")
-  counts <- fam_ref %in% c("poisson", "negbinomial")
-  rho <- getOption("brms.projection_rho", "mean")
-  disp_sum <- rep(NA_real_, ndr)
+  gh <- gauss_hermite_normal(getOption("projpred.latent_lost_nodes", 10L))
   eps <- 1e-12
   # the probit closed form scales eta including the offsets, so it holds
   # only without offsets
   probit_exact <- link %in% c("probit", "probit_approx") && all(offs == 0)
-  log_exact <- link == "log"
-  # (a, b) that minimize 'loss'
-  fit_ab <- function(loss) {
-    optim(c(0, 1), loss, method = "BFGS",
-          control = list(reltol = 1e-12))$par
-  }
+  log_exact <- counts && link == "log"
+  # the overdispersion parameter of the reference draws (NULL if none)
+  disp_nm <- switch(fam_sub$family,
+    negbinomial = "shape", beta_binomial = "phi",
+    zero_inflated_beta_binomial = "phi", NULL
+  )
+  disp_ref <- if (!is.null(disp_nm) && disp_nm %in% nms) draws[, disp_nm]
+  # without the lost signal, the new families get (almost) no overdispersion
+  disp <- disp_ref %||% rep(1e10, ndr)
   cat_probs <- function(th, et) {
     cdf <- inv_link(outer(-et, th, "+"), link)
     cbind(cdf, 1) - cbind(0, cdf)
   }
+  # (a, log(b)) that minimize 'loss', starting from 'start'; NULL if the
+  # optimization fails
+  fit_ab <- function(loss, start) {
+    o <- try(optim(start, loss, method = "BFGS",
+                   control = list(reltol = 1e-12, maxit = 500)),
+             silent = TRUE)
+    if (is_try_error(o) || o$convergence != 0 || !all(is.finite(o$par))) {
+      return(NULL)
+    }
+    o$par
+  }
+  start <- c(0, 0)
+  n_failed <- 0L
   for (s in seq_len(ndr)) {
     d <- lost_sd[s]
     if (!(d > 0) || fam_ref == "weibull") {
@@ -1286,63 +1317,69 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     }
     e <- eta[s, ]
     u <- e - offs
+    loss <- NULL
+    nodes <- lapply(gh$x, function(x) e + d * x)
     if (ordinal) {
       thres <- draws[s, thres_nms]
       if (probit_exact) {
         b[s] <- 1 / sqrt(1 + d^2)
         next
       }
-      pbar <- Reduce(`+`, lapply(seq_along(gh$x), function(j) {
-        gh$w[j] * cat_probs(thres, e + d * gh$x[j])
-      }))
-      ab <- fit_ab(function(p) {
-        pr <- pmax(cat_probs(p[2] * thres + p[1], p[2] * u + offs), eps)
-        -sum(wobs * pbar * log(pr))
-      })
-      a[s] <- ab[1]
-      b[s] <- ab[2]
-      next
-    }
-    mu_nodes <- lapply(gh$x, function(x) inv_link(e + d * x, link))
-    pbar <- Reduce(`+`, Map(`*`, gh$w, mu_nodes))
-    vbar <- Reduce(`+`, Map(function(w, m) w * m^2, gh$w, mu_nodes)) -
-      pbar^2
-    vbar <- pmax(vbar, 0)
-    if (binary && probit_exact) {
-      b[s] <- 1 / sqrt(1 + d^2)
-    } else if (counts && log_exact) {
-      # exp(eta + d^2 / 2) is the mean
-      a[s] <- d^2 / 2
-    } else {
-      wt <- wobs * (if (binary) trials else 1)
-      ab <- fit_ab(if (binary) {
-        function(p) {
-          m <- inv_link(p[1] + p[2] * u + offs, link)
-          m <- pmin(pmax(m, eps), 1 - eps)
-          -sum(wt * (pbar * log(m) + (1 - pbar) * log(1 - m)))
-        }
-      } else {
-        function(p) {
-          m <- pmax(inv_link(p[1] + p[2] * u + offs, link), eps)
-          sum(wt * (m - pbar * log(m)))
-        }
-      })
-      a[s] <- ab[1]
-      b[s] <- ab[2]
-    }
-    # the overdispersion of the integrated predictive
-    if (binary) {
-      pq <- pmax(pbar * (1 - pbar), eps)
-      rho0 <- if ("phi" %in% nms) 1 / (1 + draws[s, "phi"]) else 0
-      r <- if (rho == "ratio") {
-        sum(wobs * vbar) / sum(wobs * pq)
-      } else {
-        sum(wobs * vbar / pq) / sum(wobs)
+      pbar <- Reduce(`+`, Map(function(w, x) w * cat_probs(thres, x),
+                              gh$w, nodes))
+      loss <- function(p) {
+        pr <- cat_probs(exp(p[2]) * thres + p[1], exp(p[2]) * u + offs)
+        -sum(wobs * pbar * log(pmax(pr, eps)))
       }
-      disp_sum[s] <- min(max(rho0 + (1 - rho0) * r, 1e-10), 1 - 1e-10)
-    } else if (counts) {
-      disp_sum[s] <- sum(wobs * vbar) / sum(wobs * pmax(pbar, eps)^2)
+    } else {
+      mu_nodes <- lapply(nodes, inv_link, link = link)
+      pbar <- Reduce(`+`, Map(`*`, gh$w, mu_nodes))
+      if (binary && probit_exact) {
+        b[s] <- 1 / sqrt(1 + d^2)
+      } else if (log_exact) {
+        # exp(eta + d^2 / 2) is the mean
+        a[s] <- d^2 / 2
+      } else {
+        wt <- wobs * trials
+        loss <- if (binary) {
+          function(p) {
+            m <- inv_link(p[1] + exp(p[2]) * u + offs, link)
+            m <- pmin(pmax(m, eps), 1 - eps)
+            -sum(wt * (pbar * log(m) + (1 - pbar) * log(1 - m)))
+          }
+        } else {
+          function(p) {
+            m <- pmax(inv_link(p[1] + exp(p[2]) * u + offs, link), eps)
+            sum(wt * (m - pbar * log(m)))
+          }
+        }
+      }
     }
+    if (!is.null(loss)) {
+      ab <- fit_ab(loss, start)
+      if (is.null(ab)) {
+        # the probit approximation of the logistic function
+        n_failed <- n_failed + 1L
+        ab <- c(0, -0.5 * log1p(pi * d^2 / 8))
+      } else {
+        start <- ab
+      }
+      a[s] <- ab[1]
+      b[s] <- exp(ab[2])
+    }
+    if (!is.null(disp_nm)) {
+      m_new <- inv_link(a[s] + b[s] * u + offs, link)
+      disp[s] <- lost_signal_disp(
+        fam_sub$family, disp_method, mu_nodes = mu_nodes, w = gh$w,
+        m_new = m_new, disp_ref = disp_ref[s], wobs = wobs, trials = trials,
+        log_link = link == "log", d = d
+      )
+    }
+  }
+  if (n_failed > 0L) {
+    warning2("The fit of the lost signal of the latent projection failed ",
+             "for ", n_failed, " draw(s); these use the probit ",
+             "approximation of the logistic function.")
   }
   # coefficients of the linear predictor (not the correlations, the simplex
   # parameters of mo() terms and the thresholds)
@@ -1355,39 +1392,106 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
   if (length(thres_nms)) {
     draws[, thres_nms] <- draws[, thres_nms, drop = FALSE] * b + a
   }
-  lost <- lost_sd > 0
-  if (fam_sub$family %in% c("beta_binomial", "zero_inflated_beta_binomial")) {
-    phi <- if ("phi" %in% nms) draws[, "phi"] else rep(NA_real_, ndr)
-    phi[lost] <- 1 / disp_sum[lost] - 1
-    if (!"phi" %in% nms) {
-      draws <- cbind(draws, phi = phi)
+  if (!is.null(disp_nm)) {
+    if (disp_nm %in% nms) {
+      draws[, disp_nm] <- disp
     } else {
-      draws[, "phi"] <- phi
+      draws <- cbind(draws, disp)
+      colnames(draws)[ncol(draws)] <- disp_nm
     }
-  } else if (fam_sub$family == "negbinomial") {
-    inv_shape <- if ("shape" %in% nms) 1 / draws[, "shape"] else rep(0, ndr)
-    inv_shape[lost] <- inv_shape[lost] +
-      (1 + inv_shape[lost]) * disp_sum[lost]
-    shape <- 1 / pmax(inv_shape, 1e-12)
-    if (!"shape" %in% nms) {
-      draws <- cbind(draws, shape = shape)
-    } else {
-      draws[, "shape"] <- shape
-    }
-  } else if (fam_sub$family == "weibull") {
+  }
+  if (fam_sub$family == "weibull") {
     # log(y) = log(scale) + G / k with a Gumbel variable G: match the
     # variance of log(y) with the lost signal, and keep E log(y) (brms
     # parameterizes weibull by the mean scale * gamma(1 + 1 / k))
     k <- draws[, "shape"]
     k_new <- pi / sqrt(6 * (pi^2 / (6 * k^2) + lost_sd^2))
     euler <- -digamma(1)
-    shift <- (lgamma(1 + 1 / k_new) + euler / k_new) -
+    a <- (lgamma(1 + 1 / k_new) + euler / k_new) -
       (lgamma(1 + 1 / k) + euler / k)
-    a <- shift
-    draws[, "b_Intercept"] <- draws[, "b_Intercept"] + shift
+    draws[, "b_Intercept"] <- draws[, "b_Intercept"] + a
     draws[, "shape"] <- k_new
   }
   list(draws = draws, a = a, b = b)
+}
+
+# overdispersion parameter of one draw of the submodel: 'shape' of
+# negbinomial or 'phi' of the beta-binomial families
+# With method "kl", it minimizes the KL divergence from the integrated
+# predictive distribution (the mixture over the Gauss-Hermite nodes of the
+# reference family, without zero-inflation) to the submodel with the means
+# 'm_new'. With method "moment", it matches the variance of the integrated
+# means, averaged over the observations.
+# @param family_sub the family name of the submodel
+# @param mu_nodes list of the means at the Gauss-Hermite nodes
+# @param w the Gauss-Hermite weights
+# @param m_new the means of the submodel
+# @param disp_ref the parameter of the reference draw (NULL for poisson and
+#   binomial)
+lost_signal_disp <- function(family_sub, method, mu_nodes, w, m_new,
+                             disp_ref, wobs, trials, log_link, d) {
+  eps <- 1e-12
+  pbar <- Reduce(`+`, Map(`*`, w, mu_nodes))
+  if (family_sub == "negbinomial") {
+    inv_ref <- if (is.null(disp_ref)) 0 else 1 / disp_ref
+    if (method == "moment") {
+      r <- if (log_link) {
+        expm1(d^2)
+      } else {
+        vbar <- Reduce(`+`, Map(function(wj, m) wj * m^2, w, mu_nodes)) -
+          pbar^2
+        sum(wobs * pmax(vbar, 0)) / sum(wobs * pmax(pbar, eps)^2)
+      }
+      return(1 / max(inv_ref + (1 + inv_ref) * r, 1e-10))
+    }
+    # the counts that hold almost all of the integrated distribution
+    mmax <- do.call(pmax, mu_nodes)
+    ymax <- if (is.null(disp_ref)) {
+      qpois(1 - 1e-10, mmax)
+    } else {
+      qnbinom(1 - 1e-10, size = disp_ref, mu = mmax)
+    }
+    idx <- rep(seq_along(ymax), ymax + 1)
+    y <- sequence(ymax + 1) - 1
+    dens_ref <- function(m) {
+      if (is.null(disp_ref)) {
+        dpois(y, m[idx])
+      } else {
+        dnbinom(y, size = disp_ref, mu = m[idx])
+      }
+    }
+    pmix <- Reduce(`+`, Map(function(wj, m) wj * dens_ref(m), w, mu_nodes))
+    loss <- function(lsh) {
+      -sum(wobs[idx] * pmix *
+             dnbinom(y, size = exp(lsh), mu = m_new[idx], log = TRUE))
+    }
+    return(exp(optimize(loss, c(log(1e-4), log(1e10)), tol = 1e-8)$minimum))
+  }
+  # beta-binomial families: rho = 1 / (1 + phi)
+  rho0 <- if (is.null(disp_ref)) 0 else 1 / (1 + disp_ref)
+  if (method == "moment") {
+    vbar <- Reduce(`+`, Map(function(wj, m) wj * m^2, w, mu_nodes)) - pbar^2
+    pq <- pmax(pbar * (1 - pbar), eps)
+    r <- sum(wobs * pmax(vbar, 0)) / sum(wobs * pq)
+    rho <- min(max(rho0 + (1 - rho0) * r, 1e-10), 1 - 1e-10)
+    return(1 / rho - 1)
+  }
+  idx <- rep(seq_along(trials), trials + 1)
+  y <- sequence(trials + 1) - 1
+  dens_ref <- function(m) {
+    if (is.null(disp_ref)) {
+      dbinom(y, trials[idx], m[idx])
+    } else {
+      dbeta_binomial(y, trials[idx], m[idx], disp_ref)
+    }
+  }
+  pmix <- Reduce(`+`, Map(function(wj, m) wj * dens_ref(m), w, mu_nodes))
+  m_new <- pmin(pmax(m_new, eps), 1 - eps)
+  loss <- function(lphi) {
+    -sum(wobs[idx] * pmix *
+           dbeta_binomial(y, trials[idx], m_new[idx], exp(lphi), log = TRUE))
+  }
+  exp(optimize(loss, c(log(1e-4), log(1e10)), tol = 1e-8)$minimum)
 }
 
 # formula of the submodel of a projection
