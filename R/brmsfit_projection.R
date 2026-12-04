@@ -1685,8 +1685,9 @@ projection_par_names <- function(fit) {
 # parameters 'bsp_<coef>' and 'simo_<coef>1[k]' of the submodel 'fit_sub'.
 # projpred gives one coefficient per level above the first, named by the
 # level (for example 'b_mo(x)2' for the value 2 of an integer 'x' with
-# minimum 1). With b = sum(beta) / D and simo = beta / sum(beta),
-# b * D * cumsum(simo) equals cumsum(beta).
+# minimum 1). For a monotonic spline ('degree' 1 or 2), projpred gives one
+# coefficient per basis function, named 1, ..., D. With b = sum(beta) / D
+# and simo = beta / sum(beta), b * D * simo equals beta.
 # @param draws projected draws with the names of projpred
 projection_mo_draws <- function(draws, fit_sub) {
   nms <- colnames(draws)
@@ -1718,9 +1719,13 @@ projection_mo_draws <- function(draws, fit_sub) {
       stop2("Terms with more than one mo() call are not supported: ",
             spf$term[i], ".")
     }
-    # the levels above the first, as in get_mo_values()
-    x <- eval2(get_sp_term(call)$term, fit_sub$data)
-    if (is.ordered(x)) {
+    # the levels above the first, as in get_mo_values(), or the columns
+    # 1, ..., D of the basis of a monotonic spline ('degree' 1 or 2)
+    term <- get_sp_term(call)
+    x <- eval2(term$term, fit_sub$data)
+    if (isTRUE(term$degree > 0L)) {
+      lvls <- seq_len(attr(get_mo_values(term, fit_sub$data), "max"))
+    } else if (is.ordered(x)) {
       lvls <- levels(x)[-1]
     } else {
       lvls <- min(x) + seq_len(max(x) - min(x))
