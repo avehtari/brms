@@ -1380,6 +1380,8 @@ test_that("the per-draw fit of the lost signal finds the KL optimum", {
     ab <- brms:::lost_signal_fit_ab(cs$type, cs$u, offs, w30, cs$pbar,
                                     cs$link, start = c(0, 1), thres = thres)
     expect_equal(attr(ab, "method"), "scoring", info = cs$type)
+    # (a wrong Fisher information makes the scoring slow)
+    expect_lte(attr(ab, "iter"), 10)
     o <- optim(c(0, 0), function(lp) loss_ab(c(lp[1], exp(lp[2])))$loss,
                method = "BFGS", control = list(reltol = 1e-14, maxit = 1000))
     expect_equal(as.vector(ab), c(o$par[1], exp(o$par[2])),
@@ -1398,14 +1400,26 @@ test_that("the per-draw fit of the lost signal finds the KL optimum", {
     expect_equal(as.vector(ab0), c(0, 1), tolerance = 1e-6, info = cs$type)
   }
   # a constant linear predictor (a submodel with only the intercept)
-  # identifies only a + b * u, so b stays 1
-  pbar_c <- gh_mean(function(x) brms:::inv_link(0.3 + d * x, "cloglog"))
-  ab <- brms:::lost_signal_fit_ab("binary", rep(0.3, 30), rep(0, 30), w30,
-                                  rep(pbar_c, 30), "cloglog",
-                                  start = c(0.2, 0.7))
+  # identifies only a + b * u, so b stays 1; u = eta - offsets is constant
+  # only up to rounding
+  offs_r <- withr::with_seed(5, log(runif(30, 0.5, 2)))
+  u_c <- (0.3 + offs_r) - offs_r
+  pbar_c <- gh_mean(function(x)
+    brms:::inv_link(0.3 + offs_r + d * x, "cloglog"))
+  ab <- brms:::lost_signal_fit_ab("binary", u_c, offs_r, w30, pbar_c,
+                                  "cloglog", start = c(0.2, 0.7))
   expect_equal(attr(ab, "method"), "scoring")
   expect_equal(ab[2], 1)
-  expect_equal(brms:::inv_link(ab[1] + 0.3, "cloglog"), pbar_c,
+  # ordinal with one threshold: only a + b * theta is identified
+  cdf1 <- function(e) brms:::inv_link(-e + 0.4, "cloglog")
+  pbar1 <- gh_mean(function(x) cbind(cdf1(d * x), 1 - cdf1(d * x)))
+  ab <- brms:::lost_signal_fit_ab("ordinal", rep(0, 30), rep(0, 30), w30,
+                                  matrix(pbar1, 30, 2, byrow = TRUE),
+                                  "cloglog", start = c(0.2, 0.7),
+                                  thres = 0.4)
+  expect_equal(attr(ab, "method"), "scoring")
+  expect_equal(ab[2], 1)
+  expect_equal(brms:::inv_link(ab[1] + 0.4, "cloglog"), pbar1[1],
                tolerance = 1e-6)
 })
 
