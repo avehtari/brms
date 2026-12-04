@@ -1173,11 +1173,13 @@ test_that("as_brmsfit() holds the lost signal of cumulative models", {
   ep <- projpred::proj_epred(prj)
   expect_equal(unname(posterior_epred(fit_prj)),
                unname(unclass(ep)[keep, , , drop = FALSE]), tolerance = 1e-5)
-  # logit: the fitted (a, b)
+  # logit: the probit approximation of the logistic function
   fit_cl <- ref_fit_draws(yo ~ x1 + x2, dat, cumulative(), cf = cf)
   prj <- project_lost(fit_cl, "x1", seed = 24)
   fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
   keep <- fit_prj$projpred$draw_ids_prj
+  d <- unname(prj$lost_sd[keep])
+  expect_equal(fit_prj$projpred$lost_signal$b, 1 / sqrt(1 + pi * d^2 / 8))
   ep <- unclass(projpred::proj_epred(prj))[keep, , , drop = FALSE]
   expect_lt(max(abs(posterior_epred(fit_prj) - ep)), 0.02)
   expect_lpd_lost(fit_prj, prj)
@@ -1225,6 +1227,19 @@ test_that("as_brmsfit() holds the lost signal with the logit link", {
   pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
   expect_lt(mean(abs(posterior_epred(fit_prj) - sub_rows(pl$pred, keep))),
             0.03)
+  expect_lpd_lost(fit_prj, prj)
+  # logit with an offset: (a, b) are fitted, not the probit approximation
+  fit_lo <- ref_fit_draws(
+    yb ~ x1 + x2 + offset(log(expo)), dat_off, bernoulli(),
+    cf = c(b_Intercept = 0.3, b_x1 = 1.5, b_x2 = 0.8)
+  )
+  prj <- project_lost(fit_lo, "x1", seed = 26)
+  fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+  keep <- fit_prj$projpred$draw_ids_prj
+  d <- unname(prj$lost_sd[keep])
+  b_approx <- 1 / sqrt(1 + pi * d^2 / 8)
+  expect_gt(max(abs(fit_prj$projpred$lost_signal$b - b_approx)), 1e-4)
+  expect_true(any(fit_prj$projpred$lost_signal$a != 0))
   expect_lpd_lost(fit_prj, prj)
 })
 
@@ -1285,7 +1300,7 @@ test_that("as_brmsfit() without a lost signal gives the old submodel", {
                unname(prj_g$dis[ids]))
 })
 
-test_that("the KL fits of the lost signal give the reference values at d = 0", {
+test_that("the lost-signal dispersion and weibull fits are correct", {
   gh <- brms:::gauss_hermite_normal()
   m <- c(2, 5, 10)
   nodes <- rep(list(m), length(gh$w))
@@ -1325,6 +1340,52 @@ test_that("the KL fits of the lost signal give the reference values at d = 0", {
   # with a lost signal, the shape is smaller than without it
   ak <- brms:::weibull_lost_kl(k_ref = 2, d = 0.5, gh = gh)
   expect_lt(ak[2], 2)
+  # the scalar fit has the optimum of the KL divergence summed over
+  # observations with different eta and weights
+  eta <- c(-1, 0.3, 2)
+  w_eta <- c(1, 3, 0.5)
+  euler <- -digamma(1)
+  kl_full <- function(p) {
+    k <- exp(p[2])
+    log_lam_new <- eta + p[1] - lgamma(1 + 1 / k)
+    -sum(w_eta * vapply(seq_along(eta), function(i) {
+      log_lam <- eta[i] + 0.5 * gh$x - lgamma(1 + 1 / 2)
+      e_log_y <- log_lam - euler / 2
+      e_y_k <- exp(k * log_lam) * gamma(1 + k / 2)
+      sum(gh$w * (log(k) - k * log_lam_new[i] + (k - 1) * e_log_y -
+                    e_y_k / exp(k * log_lam_new[i])))
+    }, numeric(1)))
+  }
+  o <- optim(c(0, log(2)), kl_full, method = "BFGS",
+             control = list(reltol = 1e-14, maxit = 1000))
+  expect_equal(ak, c(o$par[1], exp(o$par[2])), tolerance = 1e-5)
+  # ... and differs from the shape that matches the variance of log(y)
+  k_mm <- pi / sqrt(6 * (pi^2 / 24 + 0.25))
+  expect_gt(abs(ak[2] - k_mm), 1e-3)
+  # the moment match with a lost signal, a reference dispersion and
+  # different observation weights
+  w3 <- c(1, 2, 0.5)
+  c_id <- 0.7
+  nodes_id <- lapply(gh$x, function(x) m + c_id * x)
+  r <- sum(w3 * c_id^2) / sum(w3 * m^2)
+  expect_equal(
+    brms:::lost_signal_disp("negbinomial", nodes_id, gh$w, disp_ref = 5,
+                            wobs = w3, d = 0.7, log_link = FALSE),
+    1 / (1 / 5 + (1 + 1 / 5) * r)
+  )
+  expect_equal(
+    brms:::lost_signal_disp("negbinomial", nodes_id, gh$w, disp_ref = 5,
+                            wobs = w3, d = 0.7, log_link = TRUE),
+    1 / (1 / 5 + (1 + 1 / 5) * expm1(0.7^2))
+  )
+  nodes_bb <- lapply(gh$x, function(x) pr + 0.05 * x)
+  r <- sum(w3 * 0.05^2) / sum(w3 * pr * (1 - pr))
+  rho <- 1 / 21 + (1 - 1 / 21) * r
+  expect_equal(
+    brms:::lost_signal_disp("beta_binomial", nodes_bb, gh$w, disp_ref = 20,
+                            wobs = w3, d = 0.3, log_link = FALSE),
+    1 / rho - 1
+  )
   # the derivatives of the inverse links
   x <- c(-3, -0.5, 0.4, 2.5)
   for (link in c("identity", "log", "sqrt", "logit", "probit",
@@ -1503,10 +1564,12 @@ test_that("as_brmsfit() holds the lost signal of families with trials", {
     }
     if (nm == "zero_inflated_binomial_log") {
       # (projpred's integrated lpd is NaN where the means at the nodes
-      # exceed 1; as_brmsfit() sets these means to the bound)
+      # exceed 1; as_brmsfit() sets these means to the bound, so the lpd is
+      # not checked here)
+      expect_true(all(posterior_epred(fit_prj) <= 10))
       next
     }
-    # (the fit of 'phi' leaves out the zero-inflation)
+    # ('phi' leaves out the zero-inflation)
     expect_lpd_lost(fit_prj, prj, tol = if (startsWith(nm, "zero")) 1 else 0.5)
   }
 })

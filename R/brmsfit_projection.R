@@ -222,19 +222,20 @@
 #'   \item \code{poisson} becomes \code{negbinomial}, \code{binomial}
 #'   becomes \code{beta_binomial}, and \code{zero_inflated_binomial} becomes
 #'   \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
-#'   \code{phi} of each draw gives the variance that the lost signal adds,
-#'   summed over the observations of the reference model (for the log link
-#'   of \code{negbinomial} without other overdispersion,
-#'   \eqn{1 / shape = \exp(d^2) - 1}). For \code{negbinomial} and the
-#'   beta-binomial families of the reference model, the variance of the
-#'   reference draw is included.
+#'   \code{phi} of each draw matches the variance that the lost signal adds
+#'   to the means, as a ratio of sums over the observations of the reference
+#'   model with the observation weights (for a \code{poisson} reference
+#'   model with the log link, \eqn{1 / shape = \exp(d^2) - 1}). For
+#'   \code{negbinomial} and the beta-binomial families of the reference
+#'   model, the variance of the reference draw is included.
 #'   \item \code{weibull} (log link only): \code{shape} and a shift of the
 #'   intercept minimize the KL divergence from the integrated predictive
-#'   distribution, summed over the observations of the reference model.
+#'   distribution (the result does not depend on the observations).
 #'   }
 #'   \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
 #'   reference model; for new data, the predictions use the same values, so
-#'   the means are exact only for the closed forms. For the zero-inflated
+#'   the means are exact only for the probit and the log-link closed forms.
+#'   For the zero-inflated
 #'   families, \code{phi} leaves out the zero-inflation.
 #'   \code{as_brmsfit} gives a
 #'   message and keeps the submodel without the lost signal for
@@ -1355,7 +1356,7 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
         # the probit approximation of the logistic function for the logit
         # link, otherwise no change
         n_failed <- n_failed + 1L
-        ab <- c(0, if (link == "logit") 1 / sqrt(1 + pi * d^2 / 8) else 1)
+        ab <- c(0, if (link == "logit") scale_factor(d) else 1)
       } else {
         # (a result of the BFGS fallback can be far off, so it does not
         # become the next start)
@@ -1414,7 +1415,7 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     for (s in which(lost_sd > 0)) {
       ak <- weibull_lost_kl(k[s], lost_sd[s], gh)
       if (is.null(ak)) {
-        # keep the start values
+        # keep the moment-match values
         n_failed <- n_failed + 1L
         next
       }
@@ -1645,10 +1646,14 @@ weibull_lost_kl <- function(k_ref, d, gh) {
     e_diff <- -lg_ref - euler / k_ref + lg - a
     list(a = a, loss = -(log(k) + lg - a + (k - 1) * e_diff - 1))
   }
-  o <- try(optimize(function(lk) fit_k(lk)$loss,
-                    c(log(k_ref) - 5, log(k_ref) + 1), tol = 1e-10),
+  # (the interval contains the shape that matches the variance of log(y);
+  # an optimum at an edge of the interval counts as a failure)
+  k_mm <- pi / sqrt(6 * (pi^2 / (6 * k_ref^2) + d^2))
+  lim <- c(log(k_mm) - 5, log(k_ref) + 1)
+  o <- try(optimize(function(lk) fit_k(lk)$loss, lim, tol = 1e-10),
            silent = TRUE)
-  if (is_try_error(o) || !is.finite(o$objective)) {
+  if (is_try_error(o) || !is.finite(o$objective) ||
+      min(abs(o$minimum - lim)) < 1e-6) {
     return(NULL)
   }
   c(fit_k(o$minimum)$a, exp(o$minimum))
@@ -1656,12 +1661,15 @@ weibull_lost_kl <- function(k_ref, d, gh) {
 
 # overdispersion parameter of one draw of the submodel: 'shape' of
 # negbinomial or 'phi' of the beta-binomial families that matches the
-# variance of the means at the Gauss-Hermite nodes (the variance that the
-# lost signal adds), summed over the observations
+# variance V of the means at the Gauss-Hermite nodes (the variance that the
+# lost signal adds), as a ratio of sums over the observations with the
+# observation weights
 # For negbinomial, 1 / shape = 1 / shape_ref + (1 + 1 / shape_ref) * r with
-# r = sum(V) / sum(pbar^2) (exp(d^2) - 1 for the log link). For the
-# beta-binomial families, rho = 1 / (1 + phi) is rho_ref + (1 - rho_ref) * r
-# with r = sum(V) / sum(pbar * (1 - pbar)).
+# r = sum(V) / sum(pbar^2) (exactly exp(d^2) - 1 for the log link; for
+# other links an approximation, because the submodel mean is not exactly
+# pbar). For the beta-binomial families, rho = 1 / (1 + phi) is
+# rho_ref + (1 - rho_ref) * r with r = sum(V) / sum(pbar * (1 - pbar))
+# (the trials are not in the weights).
 # @param family_sub the family name of the submodel
 # @param mu_nodes list of the means at the Gauss-Hermite nodes (inside the
 #   support of the family)
