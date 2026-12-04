@@ -121,8 +121,8 @@ Each projected draw comes from one draw of the reference model
   overfit: the elpd without validated search minus the validated elpd,
   with its SE. For a subsample, the print also shows the subsampling SE.
   The search overfit shows how much the selection of the predictor terms
-  overfits the data. The search overfit uses the first of these results
-  that \code{x} has, and the print names it:
+  overfits the data. The search overfit uses the first usable one of these
+  results, and the print names it:
   \itemize{
   \item Element \code{summaries_fulldata_path}: the LOO-CV results of the
   submodels along the full-data predictor ranking, from the folds of the
