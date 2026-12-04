@@ -186,10 +186,10 @@ mi <- function(x, idx = NA) {
 #'   \code{degree = 1}, the basis functions are linear between two adjacent
 #'   knots, and the effect is linear between the knots. With
 #'   \code{degree = 2}, the basis functions are integrals of linear
-#'   B-splines (quadratic I-splines), and the first derivative of the effect
-#'   is continuous between the first and the last knot. For both degrees,
-#'   every monotonic spline of this degree with these knots has such a
-#'   representation.
+#'   B-splines, the quadratic I-splines of Ramsay (1988), and the first
+#'   derivative of the effect is continuous between the first and the last
+#'   knot. Meyer (2008) shows that for these bases, every monotonic spline
+#'   of this degree with these knots has such a representation.
 #'
 #'   The knots are fixed with the data of the model, and new data use the
 #'   same knots. For an ordered factor with \code{L} levels, the values are
@@ -209,6 +209,12 @@ mi <- function(x, idx = NA) {
 #' Bürkner P. C. & Charpentier E. (2020). Modeling Monotonic Effects of Ordinal
 #' Predictors in Regression Models. British Journal of Mathematical and
 #' Statistical Psychology. doi:10.1111/bmsp.12195
+#'
+#' Meyer M. C. (2008). Inference Using Shape-Restricted Regression Splines.
+#' The Annals of Applied Statistics, 2(3), 1013-1033. doi:10.1214/08-AOAS167
+#'
+#' Ramsay J. O. (1988). Monotone Regression Splines in Action. Statistical
+#' Science, 3(4), 425-441. doi:10.1214/ss/1177012761
 #'
 #' @examples
 #' \dontrun{
