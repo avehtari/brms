@@ -121,16 +121,21 @@ Each projected draw comes from one draw of the reference model
   overfit: the elpd without validated search minus the validated elpd,
   with its SE. For a subsample, the print also shows the subsampling SE.
   The search overfit shows how much the selection of the predictor terms
-  overfits the data. If \code{x} has the element
-  \code{summaries_fulldata_path} (the LOO-CV results of the submodels along
-  the full-data predictor ranking, from the folds of the validated search),
-  the search overfit uses these results. Both elpd values then come from
-  the same folds and reference weights, and the search overfit is zero
-  where all folds select the same terms. Otherwise, the search overfit
-  uses the LOO that \code{loo(fit, validated = FALSE)} returns. The two LOO
-  computations then use different projections, so the search overfit is
-  not zero even when no selection happens. The value for
-  \code{nterms = 0} shows this difference. The print names the source.
+  overfits the data. The search overfit uses the first of these results
+  that \code{x} has, and the print names it:
+  \itemize{
+  \item Element \code{summaries_fulldata_path}: the LOO-CV results of the
+  submodels along the full-data predictor ranking, from the folds of the
+  validated search. Both elpd values then come from the same folds and
+  reference weights, and the search overfit is zero where all folds
+  select the same terms.
+  \item Element \code{summaries_fast}: the fast PSIS-LOO results along the
+  full-data search path.
+  \item The LOO that \code{loo(fit, validated = FALSE)} returns.
+  }
+  With the last two, the LOO computations use different projections, so
+  the search overfit is not zero even when no selection happens. The value
+  for \code{nterms = 0} shows this difference.
 
   \code{as_brmsfit} cannot check two conditions of the validated elpd.
   \code{cv_varsel} must run with the option

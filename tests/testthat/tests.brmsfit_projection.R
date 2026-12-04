@@ -376,13 +376,29 @@ test_that("as_brmsfit() of a vsel stores the validated LOO", {
   ), capture.output(print(lo_fd)), fixed = TRUE)))
   expect_true(any(grepl("Search overfit (elpd without validated search",
                         pr, fixed = TRUE)))
-  # projpred's results with NA for a validated observation: the LOO without
-  # validated search, with a message
+  # projpred's results with NA for a validated observation: the next source
+  # (here the LOO without validated search, because projpred 3.0.0 stores no
+  # 'summaries_fast' for full LOO-CV), with a message
   vs_fd$summaries_fulldata_path$sub[[3]]$lppd[1] <- NA
   expect_message(fit_fd_na <- SW(as_brmsfit(vs_fd, nterms = 2, ndraws = 100)),
-                 "uses the LOO without validated search")
+                 "so the search overfit does not use them")
   expect_equal(attr(SW(loo(fit_fd_na)), "search_overfit"), overfit)
-  expect_false(attr(SW(loo(fit_fd_na)), "search_overfit_fulldata_path"))
+  expect_identical(attr(SW(loo(fit_fd_na)), "search_overfit_source"), "loo")
+  # with projpred's fast PSIS-LOO along the full-data search path (here the
+  # validated results plus 0.25)
+  vs_ps <- vs_val
+  vs_ps$summaries_fast <- vs_val$summaries
+  for (k in seq_along(vs_ps$summaries_fast$sub)) {
+    vs_ps$summaries_fast$sub[[k]]$lppd <-
+      vs_ps$summaries_fast$sub[[k]]$lppd + 0.25
+  }
+  lo_ps <- SW(loo(SW(as_brmsfit(vs_ps, nterms = 2, ndraws = 100))))
+  expect_equal(attr(lo_ps, "search_overfit"), c(Estimate = 0.25 * n, SE = 0))
+  expect_identical(attr(lo_ps, "search_overfit_source"), "psis")
+  expect_true(any(grepl(
+    "Search overfit (PSIS-LOO along the full-data predictor ranking minus",
+    capture.output(print(lo_ps)), fixed = TRUE
+  )))
   # with standard importance sampling (few draws), the stored copy is the
   # whole LOO object
   fit_sis <- SW(SM(as_brmsfit(vs_val, nterms = 2, ndraws = 20)))
@@ -557,12 +573,15 @@ test_that("as_brmsfit() of a subsampled vsel stores 'loo_subsample'", {
   expect_identical(lo, lo_nv)
   expect_message(lo <- SW(loo(fit_ss, validated = FALSE)), NA)
   expect_identical(lo, lo_nv)
-  # the search overfit is the difference of the two elpd estimates, with the
-  # SE and the subsampling SE
+  # the search overfit uses projpred's fast PSIS-LOO along the full-data
+  # search path (also the approximation of the subsampled LOO): it is the sum
+  # of these values minus the validated estimate, with the SE and the
+  # subsampling SE
   overfit <- attr(ss, "search_overfit")
+  expect_identical(attr(ss, "search_overfit_source"), "psis")
+  lppd_fast <- vs_ss$summaries_fast$sub[[3]]$lppd
   expect_equal(overfit[["Estimate"]],
-               lo_nv$estimates["elpd_loo", "Estimate"] -
-                 ss$estimates["elpd_loo", "Estimate"])
+               sum(lppd_fast) - ss$estimates["elpd_loo", "Estimate"])
   expect_equal(names(overfit), c("Estimate", "SE", "subsampling SE"))
   expect_true(all(is.finite(overfit)))
   # the approximation error of the difference is that of the validated elpd
