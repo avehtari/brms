@@ -93,16 +93,21 @@
 #'   overfit: the elpd without validated search minus the validated elpd,
 #'   with its SE. For a subsample, the print also shows the subsampling SE.
 #'   The search overfit shows how much the selection of the predictor terms
-#'   overfits the data. If \code{x} has the element
-#'   \code{summaries_fulldata_path} (the LOO-CV results of the submodels along
-#'   the full-data predictor ranking, from the folds of the validated search),
-#'   the search overfit uses these results. Both elpd values then come from
-#'   the same folds and reference weights, and the search overfit is zero
-#'   where all folds select the same terms. Otherwise, the search overfit
-#'   uses the LOO that \code{loo(fit, validated = FALSE)} returns. The two LOO
-#'   computations then use different projections, so the search overfit is
-#'   not zero even when no selection happens. The value for
-#'   \code{nterms = 0} shows this difference. The print names the source.
+#'   overfits the data. The search overfit uses the first of these results
+#'   that \code{x} has, and the print names it:
+#'   \itemize{
+#'   \item Element \code{summaries_fulldata_path}: the LOO-CV results of the
+#'   submodels along the full-data predictor ranking, from the folds of the
+#'   validated search. Both elpd values then come from the same folds and
+#'   reference weights, and the search overfit is zero where all folds
+#'   select the same terms.
+#'   \item Element \code{summaries_fast}: the fast PSIS-LOO results along the
+#'   full-data search path.
+#'   \item The LOO that \code{loo(fit, validated = FALSE)} returns.
+#'   }
+#'   With the last two, the LOO computations use different projections, so
+#'   the search overfit is not zero even when no selection happens. The value
+#'   for \code{nterms = 0} shows this difference.
 #'
 #'   \code{as_brmsfit} cannot check two conditions of the validated elpd.
 #'   \code{cv_varsel} must run with the option
@@ -719,29 +724,39 @@ search_overfit <- function(elpd_nv, elpd, idx, d_approx = NULL) {
     "subsampling SE" = sqrt(max(est$v_y_hat, 0)))
 }
 
-# pointwise elpd without validated search for the search overfit: the LOO-CV
-# of projpred along the full-data predictor ranking (from the folds of the
-# validated search) if the vsel object has it, otherwise the LOO of the
-# submodel without validated search
+# pointwise elpd without validated search for the search overfit, from the
+# first of these sources that the vsel object has: "exact" (the LOO-CV of
+# projpred along the full-data predictor ranking in the folds of the validated
+# search, element 'summaries_fulldata_path'), "psis" (the fast PSIS-LOO of
+# projpred along the full-data search path, element 'summaries_fast'), "loo"
+# (the LOO of the submodel without validated search, 'loo_is')
 # @param vsel the projpred vsel object
 # @param loo_is the LOO object without validated search
 # @param nterms submodel size
 # @param idx observations of the validated elpd
 # @param sub_lppd function that gives the response-scale lppd of a summary
-# @return a list with elements 'elpd' (all observations; for projpred's
-#   results, NA outside the validated observations) and 'from_vsel'
+# @return a list with elements 'elpd' (all observations; for "exact" with a
+#   subsample, NA outside the validated observations) and 'source'
 overfit_nonvalidated_elpd <- function(vsel, loo_is, nterms, idx, sub_lppd) {
+  n <- nrow(loo_is$pointwise)
   fd <- vsel$summaries_fulldata_path$sub[[nterms + 1]]
   if (!is.null(fd)) {
     elpd_fd <- sub_lppd(fd)
-    if (length(elpd_fd) == nrow(loo_is$pointwise) && !anyNA(elpd_fd[idx])) {
-      return(list(elpd = elpd_fd, from_vsel = TRUE))
+    if (length(elpd_fd) == n && !anyNA(elpd_fd[idx])) {
+      return(list(elpd = elpd_fd, source = "exact"))
     }
     message("The LOO-CV results of projpred along the full-data predictor ",
             "ranking do not fit the validated elpd, so the search overfit ",
-            "uses the LOO without validated search.")
+            "does not use them.")
   }
-  list(elpd = loo_is$pointwise[, "elpd_loo"], from_vsel = FALSE)
+  fast <- vsel$summaries_fast$sub[[nterms + 1]]
+  if (!is.null(fast)) {
+    elpd_fast <- sub_lppd(fast)
+    if (length(elpd_fast) == n && !anyNA(elpd_fast)) {
+      return(list(elpd = elpd_fast, source = "psis"))
+    }
+  }
+  list(elpd = loo_is$pointwise[, "elpd_loo"], source = "loo")
 }
 
 # LOO, subsampled LOO or K-fold object with the validated pointwise elpd of
@@ -831,10 +846,10 @@ projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
     # have the same fast LOO approximation, so the approximation of the
     # difference is 0
     nv <- overfit_nonvalidated_elpd(vsel, loo_is, nterms, idx, sub_lppd)
-    d_approx <- if (nv$from_vsel) rep(0, n) else nv$elpd - approx
+    d_approx <- if (nv$source == "exact") rep(0, n) else nv$elpd - approx
     attr(out, "search_overfit") <- search_overfit(nv$elpd, elpd, idx,
                                                   d_approx = d_approx)
-    attr(out, "search_overfit_fulldata_path") <- nv$from_vsel
+    attr(out, "search_overfit_source") <- nv$source
     return(out)
   }
   pareto_k <- reference_pareto_k(fit_ref, idx)
@@ -859,7 +874,7 @@ projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
   attr(out, "yhash") <- attr(loo_is, "yhash")
   nv <- overfit_nonvalidated_elpd(vsel, loo_is, nterms, idx, sub_lppd)
   attr(out, "search_overfit") <- search_overfit(nv$elpd, elpd, idx)
-  attr(out, "search_overfit_fulldata_path") <- nv$from_vsel
+  attr(out, "search_overfit_source") <- nv$source
   out
 }
 
@@ -921,11 +936,12 @@ print_projpred_loo_header <- function(x, cv, obs, sfx, digits = 1) {
   if (!is.null(overfit)) {
     fmt <- function(v) format(round(v, digits), nsmall = digits)
     ss_se <- overfit["subsampling SE"]
-    nv_txt <- if (isTRUE(attr(x, "search_overfit_fulldata_path"))) {
-      "LOO-CV along the full-data predictor ranking"
-    } else {
+    nv_txt <- switch(
+      attr(x, "search_overfit_source") %||% "loo",
+      exact = "LOO-CV along the full-data predictor ranking",
+      psis = "PSIS-LOO along the full-data predictor ranking",
       "elpd without validated search"
-    }
+    )
     cat(paste0(
       "Search overfit (", nv_txt, " minus validated elpd): ",
       fmt(overfit[["Estimate"]]), " (SE ", fmt(overfit[["SE"]]),
