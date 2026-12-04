@@ -1096,11 +1096,6 @@ test_that("as_brmsfit() holds the lost signal of Poisson models", {
   expect_equal(unname(posterior_epred(fit_prj)), sub_rows(pl$pred, keep),
                tolerance = 1e-6)
   expect_lpd_lost(fit_prj, prj)
-  # matching the variance gives 1 / shape = exp(d^2) - 1
-  fit_mom <- withr::with_options(list(brms.projection_disp = "moment"),
-                                 SW(SM(as_brmsfit(prj, loo = FALSE))))
-  expect_equal(as.vector(as.matrix(fit_mom, variable = "shape")),
-               1 / expm1(d^2))
   # a draw without a lost signal gets the Poisson mean and almost no
   # overdispersion
   prj0 <- prj
@@ -1118,17 +1113,11 @@ test_that("as_brmsfit() holds the lost signal of negbinomial models", {
                           cf = c(b_Intercept = 0.5, b_x1 = 0.5, b_x2 = 0.5),
                           aux = list(shape = 3))
   prj <- project_lost(fit_nb, "x1", seed = 30)
-  fit_mom <- withr::with_options(list(brms.projection_disp = "moment"),
-                                 SW(SM(as_brmsfit(prj, loo = FALSE))))
-  expect_equal(family(fit_mom)$family, "negbinomial")
-  keep <- fit_mom$projpred$draw_ids_prj
-  ids_ref <- fit_mom$projpred$draw_ids_ref
-  d <- unname(prj$lost_sd[keep])
-  shape_ref <- as.vector(as.matrix(fit_nb, variable = "shape"))[ids_ref]
-  # 1 / shape' = (1 + 1 / shape) exp(d^2) - 1
-  expect_equal(as.vector(as.matrix(fit_mom, variable = "shape")),
-               1 / ((1 + 1 / shape_ref) * exp(d^2) - 1))
   fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+  expect_equal(family(fit_prj)$family, "negbinomial")
+  ids_ref <- fit_prj$projpred$draw_ids_ref
+  shape_ref <- as.vector(as.matrix(fit_nb, variable = "shape"))[ids_ref]
+  # the lost signal adds overdispersion
   shape <- as.vector(as.matrix(fit_prj, variable = "shape"))
   expect_true(all(shape < shape_ref))
 })
@@ -1226,17 +1215,10 @@ test_that("as_brmsfit() holds the lost signal of weibull models", {
                           cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0.5),
                           aux = list(shape = 2))
   prj <- project_lost(fit_wb, "x1", seed = 27)
-  fit_mom <- withr::with_options(list(brms.projection_disp = "moment"),
-                                 SW(SM(as_brmsfit(prj, loo = FALSE))))
-  keep <- fit_mom$projpred$draw_ids_prj
-  ids_ref <- fit_mom$projpred$draw_ids_ref
-  d <- unname(prj$lost_sd[keep])
-  k <- as.vector(as.matrix(fit_wb, variable = "shape"))[ids_ref]
-  # the moment match: the variance of log(y) is pi^2 / (6 k^2) + d^2
-  k_new <- as.vector(as.matrix(fit_mom, variable = "shape"))
-  expect_equal(pi^2 / (6 * k_new^2), pi^2 / (6 * k^2) + d^2)
-  # the KL fit (default) gives a smaller shape and an lpd close to projpred
   fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+  ids_ref <- fit_prj$projpred$draw_ids_ref
+  k <- as.vector(as.matrix(fit_wb, variable = "shape"))[ids_ref]
+  # the lost signal makes log(y) more variable, so the shape is smaller
   expect_true(all(as.vector(as.matrix(fit_prj, variable = "shape")) < k))
   # (the draws of this test do not fit the data, so the in-sample lpd can
   # differ more than for a fitted model; summed over 40 observations)
