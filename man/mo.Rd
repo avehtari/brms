@@ -39,19 +39,21 @@ See Bürkner and Charpentier (2020) for the underlying theory. For
   \bold{Monotonic splines}
 
   With \code{degree = 0}, the effect of \code{x} is a step function with
-  one step at each level of \code{x}. With \code{degree} 1 or 2, the
-  effect is a monotonic spline of \code{x}. Its parameters are the same:
-  the coefficient \code{bsp} is the average change of the effect per knot
-  interval, and the simplex \code{simo} gives the share of the total
-  change in each basis function. Each basis function increases from 0 to
-  1, so the effect is monotonic for all values of the parameters. With
-  \code{degree = 1}, the basis functions are linear between two adjacent
-  knots, and the effect is linear between the knots. With
-  \code{degree = 2}, the basis functions are integrals of linear
-  B-splines, the quadratic I-splines of Ramsay (1988), and the first
-  derivative of the effect is continuous between the first and the last
-  knot. Meyer (2008) shows that for these bases, every monotonic spline
-  of this degree with these knots has such a representation.
+  one step between each two adjacent levels of \code{x}, and the levels
+  are the knots. With \code{degree} 1 or 2, the effect is a monotonic
+  spline of \code{x}. The parameters have the same meaning for each
+  degree: the coefficient \code{bsp} is the average change of the effect
+  per knot interval, and the simplex \code{simo} gives the share of the
+  total change in each basis function. Each basis function is
+  nondecreasing and has the same total change, so the effect is monotonic
+  for all values of the parameters. With \code{degree = 1}, the basis
+  functions are linear between two adjacent knots, and the effect is
+  linear between the knots. With \code{degree = 2}, the basis functions
+  are integrals of linear B-splines, the quadratic I-splines of Ramsay
+  (1988), and the first derivative of the effect is continuous between
+  the first and the last knot. Meyer (2008) shows that for these bases,
+  every monotonic spline of this degree with these knots has such a
+  representation.
 
   The knots are fixed with the data of the model, and new data use the
   same knots. For an ordered factor with \code{L} levels, the values are

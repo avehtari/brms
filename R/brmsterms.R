@@ -434,12 +434,12 @@ terms_cs <- function(formula) {
 
 # extract special effects terms
 terms_sp <- function(formula) {
-  # ':' separates the variables of interactions in formula terms
-  mo_colon <- ulapply(all_terms(formula), function(t) {
-    has_mo_colon(str2lang(t))
-  })
+  # stop if the arguments of a 'mo' term contain ':'
+  # brms splits formula terms at ':'
+  all_terms <- all_terms(formula)
+  mo_colon <- ulapply(all_terms, function(t) has_mo_colon(str2lang(t)))
   if (any(mo_colon)) {
-    stop2("The monotonic term '", all_terms(formula)[mo_colon][1],
+    stop2("The monotonic term '", all_terms[mo_colon][1],
           "' contains ':' in its arguments. Write the knots with c() ",
           "or seq(), as in 'seq(1, 10)'.")
   }
