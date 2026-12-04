@@ -1415,9 +1415,9 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     }
   }
   if (fam_sub$family == "weibull") {
-    # log(y) = log(scale) + G / k with a Gumbel variable G; the start values
-    # of the KL fit match the variance of log(y) with the lost signal and
-    # keep E log(y) (brms parameterizes weibull by the mean
+    # log(y) = log(scale) + G / k with a Gumbel variable G; if the KL fit
+    # fails, the shape matches the variance of log(y) with the lost signal
+    # and the shift keeps E log(y) (brms parameterizes weibull by the mean
     # scale * gamma(1 + 1 / k))
     k <- draws[, "shape"]
     k_new <- pi / sqrt(6 * (pi^2 / (6 * k^2) + lost_sd^2))
@@ -1426,8 +1426,7 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
       (lgamma(1 + 1 / k) + euler / k)
     n_failed <- 0L
     for (s in which(lost_sd > 0)) {
-      ak <- weibull_lost_kl(eta[s, ], k[s], lost_sd[s], gh, wobs,
-                            start = c(a[s], log(k_new[s])))
+      ak <- weibull_lost_kl(eta[s, ], k[s], lost_sd[s], gh, wobs)
       if (is.null(ak)) {
         # keep the start values
         n_failed <- n_failed + 1L
@@ -1453,33 +1452,47 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
 # summed over the observations (weights 'wobs')
 # The KL divergence needs only E log(y) and E y^k of the components:
 # log(lambda) - euler / k_ref and lambda^k * gamma(1 + k / k_ref), with the
-# scale lambda = exp(eta) / gamma(1 + 1 / k_ref).
+# scale lambda = exp(eta) / gamma(1 + 1 / k_ref). For a given k, the optimal
+# shift has a closed form, exp(k * a) = sum(w * T) / sum(w) with
+# T = E (y / lambda_0)^k and log(lambda_0) = eta - lgamma(1 + 1 / k), so
+# only k needs a one-dimensional search.
 # @param eta the log means of one draw (offsets included)
 # @param k_ref the shape of the reference draw
 # @param d the SD of the lost signal
 # @param gh the Gauss-Hermite nodes and weights (gauss_hermite_normal())
 # @param wobs the observation weights
-# @param start the start values of (a, log(k))
 # @return c(a, k), or NULL if the optimization fails
-weibull_lost_kl <- function(eta, k_ref, d, gh, wobs, start) {
+weibull_lost_kl <- function(eta, k_ref, d, gh, wobs) {
   euler <- -digamma(1)
   # log scale of each component (observations x nodes)
   lsc <- outer(eta, d * gh$x, "+") - lgamma(1 + 1 / k_ref)
   e_log_y <- drop(lsc %*% gh$w) - euler / k_ref
-  loss <- function(p) {
-    k <- exp(p[2])
-    lsc_new <- eta + p[1] - lgamma(1 + 1 / k)
-    # E (y / lambda_new)^k
-    e_yk <- drop(exp(k * (lsc - lsc_new) + lgamma(1 + k / k_ref)) %*% gh$w)
-    -sum(wobs * (log(k) - lsc_new + (k - 1) * (e_log_y - lsc_new) - e_yk))
+  lw <- log(gh$w)
+  sw <- sum(wobs)
+  # the optimal shift and the loss for log(k)
+  fit_k <- function(lk) {
+    k <- exp(lk)
+    lsc0 <- eta - lgamma(1 + 1 / k)
+    # log E (y / lambda_0)^k of each observation (log-sum-exp over the nodes)
+    z <- k * (lsc - lsc0) + rep(lw, each = length(eta))
+    zmax <- apply(z, 1, max)
+    log_t <- zmax + log(rowSums(exp(z - zmax))) + lgamma(1 + k / k_ref)
+    lmax <- max(log_t)
+    a <- (lmax + log(sum(wobs * exp(log_t - lmax))) - log(sw)) / k
+    lsc_new <- lsc0 + a
+    # E (y / lambda_new)^k = T * exp(-k * a)
+    e_yk <- exp(log_t - k * a)
+    loss <- -sum(wobs * (log(k) - lsc_new + (k - 1) * (e_log_y - lsc_new) -
+                           e_yk))
+    list(a = a, loss = loss)
   }
-  o <- try(optim(start, loss, method = "BFGS",
-                 control = list(reltol = 1e-12, maxit = 500)),
+  o <- try(optimize(function(lk) fit_k(lk)$loss,
+                    c(log(k_ref) - 5, log(k_ref) + 1), tol = 1e-8),
            silent = TRUE)
-  if (is_try_error(o) || o$convergence != 0 || !all(is.finite(o$par))) {
+  if (is_try_error(o) || !is.finite(o$objective)) {
     return(NULL)
   }
-  c(o$par[1], exp(o$par[2]))
+  c(fit_k(o$minimum)$a, exp(o$minimum))
 }
 
 # overdispersion parameter of one draw of the submodel: 'shape' of
