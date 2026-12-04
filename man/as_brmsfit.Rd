@@ -258,7 +258,9 @@ Each projected draw comes from one draw of the reference model
   }
   \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
   reference model; for new data, the predictions use the same values, so
-  they are exact only for the closed forms. \code{as_brmsfit} gives a
+  the means are exact only for the closed forms. For the zero-inflated
+  families, the fit of \code{phi} leaves out the zero-inflation.
+  \code{as_brmsfit} gives a
   message and keeps the submodel without the lost signal for
   \code{weibull} with other links and for \code{binomial} with the log
   link. The stored validated elpd is the elpd of \pkg{projpred}; the LOO
