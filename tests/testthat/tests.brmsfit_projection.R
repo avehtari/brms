@@ -1360,6 +1360,11 @@ test_that("as_brmsfit() holds the lost signal of families with trials", {
         phi < as.vector(as.matrix(fit, variable = "phi"))[ids_ref]
       ))
     }
+    if (nm == "zero_inflated_binomial_log") {
+      # (projpred's integrated lpd is NaN where the means at the nodes
+      # exceed 1; as_brmsfit() sets these means to the bound)
+      next
+    }
     # (the fit of 'phi' leaves out the zero-inflation)
     expect_lpd_lost(fit_prj, prj, tol = if (startsWith(nm, "zero")) 1 else 0.5)
   }
