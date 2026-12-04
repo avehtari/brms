@@ -224,9 +224,9 @@
 #'   model. For \code{negbinomial} and the beta-binomial families of the
 #'   reference model, the integrated distribution includes the
 #'   \code{shape} or \code{phi} of the reference draw.
-#'   \item \code{weibull} (log link only): \code{shape} and the intercept
-#'   give the variance and the mean of the logarithm of the response with
-#'   the lost signal.
+#'   \item \code{weibull} (log link only): \code{shape} and a shift of the
+#'   intercept minimize the KL divergence from the integrated predictive
+#'   distribution, summed over the observations of the reference model.
 #'   }
 #'   \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
 #'   reference model; for new data, the predictions use the same values, so
@@ -1401,18 +1401,56 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     }
   }
   if (fam_sub$family == "weibull") {
-    # log(y) = log(scale) + G / k with a Gumbel variable G: match the
-    # variance of log(y) with the lost signal, and keep E log(y) (brms
-    # parameterizes weibull by the mean scale * gamma(1 + 1 / k))
+    # log(y) = log(scale) + G / k with a Gumbel variable G; the moment match
+    # gives the variance of log(y) with the lost signal and keeps E log(y)
+    # (brms parameterizes weibull by the mean scale * gamma(1 + 1 / k))
     k <- draws[, "shape"]
     k_new <- pi / sqrt(6 * (pi^2 / (6 * k^2) + lost_sd^2))
     euler <- -digamma(1)
     a <- (lgamma(1 + 1 / k_new) + euler / k_new) -
       (lgamma(1 + 1 / k) + euler / k)
+    if (disp_method == "kl") {
+      for (s in which(lost_sd > 0)) {
+        ak <- weibull_lost_kl(eta[s, ], k[s], lost_sd[s], gh, wobs,
+                              start = c(a[s], log(k_new[s])))
+        a[s] <- ak[1]
+        k_new[s] <- ak[2]
+      }
+    }
     draws[, "b_Intercept"] <- draws[, "b_Intercept"] + a
     draws[, "shape"] <- k_new
   }
   list(draws = draws, a = a, b = b)
+}
+
+# shift 'a' of the log mean and shape 'k' of the weibull distribution that
+# minimize the KL divergence from the mixture over the Gauss-Hermite nodes of
+# weibull distributions with the log means 'eta' + d * x and shape 'k_ref',
+# summed over the observations (weights 'wobs')
+# The KL divergence needs only E log(y) and E y^k of the components:
+# log(lambda) - euler / k_ref and lambda^k * gamma(1 + k / k_ref), with the
+# scale lambda = exp(eta) / gamma(1 + 1 / k_ref).
+# @param start the start values of (a, log(k))
+# @return c(a, k); 'start' (transformed) if the optimization fails
+weibull_lost_kl <- function(eta, k_ref, d, gh, wobs, start) {
+  euler <- -digamma(1)
+  # log scale of each component (observations x nodes)
+  lsc <- outer(eta, d * gh$x, "+") - lgamma(1 + 1 / k_ref)
+  e_log_y <- drop(lsc %*% gh$w) - euler / k_ref
+  loss <- function(p) {
+    k <- exp(p[2])
+    lsc_new <- eta + p[1] - lgamma(1 + 1 / k)
+    # E (y / lambda_new)^k
+    e_yk <- drop(exp(k * (lsc - lsc_new)) %*% gh$w) * gamma(1 + k / k_ref)
+    -sum(wobs * (log(k) - lsc_new + (k - 1) * (e_log_y - lsc_new) - e_yk))
+  }
+  o <- try(optim(start, loss, method = "BFGS",
+                 control = list(reltol = 1e-12, maxit = 500)),
+           silent = TRUE)
+  if (is_try_error(o) || o$convergence != 0 || !all(is.finite(o$par))) {
+    return(c(start[1], exp(start[2])))
+  }
+  c(o$par[1], exp(o$par[2]))
 }
 
 # overdispersion parameter of one draw of the submodel: 'shape' of

@@ -1065,6 +1065,10 @@ lpd_mean <- function(ll) {
 expect_lpd_lost <- function(fit_prj, prj, tol = 0.5) {
   keep <- fit_prj$projpred$draw_ids_prj
   pl <- SM(projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE))
+  if (all(is.na(pl$lpd))) {
+    # brms versions without the response-scale functions of the family
+    return(invisible(NULL))
+  }
   expect_lt(abs(sum(lpd_mean(log_lik(fit_prj))) -
                   sum(lpd_mean(sub_rows(pl$lpd, keep)))), tol)
 }
@@ -1222,14 +1226,19 @@ test_that("as_brmsfit() holds the lost signal of weibull models", {
                           cf = c(b_Intercept = 0.3, b_x1 = 0.5, b_x2 = 0.5),
                           aux = list(shape = 2))
   prj <- project_lost(fit_wb, "x1", seed = 27)
-  fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
-  keep <- fit_prj$projpred$draw_ids_prj
-  ids_ref <- fit_prj$projpred$draw_ids_ref
+  fit_mom <- withr::with_options(list(brms.projection_disp = "moment"),
+                                 SW(SM(as_brmsfit(prj, loo = FALSE))))
+  keep <- fit_mom$projpred$draw_ids_prj
+  ids_ref <- fit_mom$projpred$draw_ids_ref
   d <- unname(prj$lost_sd[keep])
   k <- as.vector(as.matrix(fit_wb, variable = "shape"))[ids_ref]
-  # the variance of log(y) is pi^2 / (6 k^2) + d^2
-  k_new <- as.vector(as.matrix(fit_prj, variable = "shape"))
+  # the moment match: the variance of log(y) is pi^2 / (6 k^2) + d^2
+  k_new <- as.vector(as.matrix(fit_mom, variable = "shape"))
   expect_equal(pi^2 / (6 * k_new^2), pi^2 / (6 * k^2) + d^2)
+  # the KL fit (default) gives a smaller shape and an lpd close to projpred
+  fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+  expect_true(all(as.vector(as.matrix(fit_prj, variable = "shape")) < k))
+  expect_lpd_lost(fit_prj, prj, tol = 1)
   # no approximation for the identity link: the old draws, with a message
   fit_wi <- ref_fit_draws(ypos ~ x1 + x2, dat, weibull("identity"),
                           cf = c(b_Intercept = 1.5, b_x1 = 0.5, b_x2 = 0.3),
