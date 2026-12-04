@@ -247,11 +247,12 @@ Each projected draw comes from one draw of the reference model
   \item \code{poisson} becomes \code{negbinomial}, \code{binomial}
   becomes \code{beta_binomial}, and \code{zero_inflated_binomial} becomes
   \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
-  \code{phi} of each draw minimizes the KL divergence from the integrated
-  predictive distribution, summed over the observations of the reference
-  model. For \code{negbinomial} and the beta-binomial families of the
-  reference model, the integrated distribution includes the
-  \code{shape} or \code{phi} of the reference draw.
+  \code{phi} of each draw gives the variance that the lost signal adds,
+  summed over the observations of the reference model (for the log link
+  of \code{negbinomial} without other overdispersion,
+  \eqn{1 / shape = \exp(d^2) - 1}). For \code{negbinomial} and the
+  beta-binomial families of the reference model, the variance of the
+  reference draw is included.
   \item \code{weibull} (log link only): \code{shape} and a shift of the
   intercept minimize the KL divergence from the integrated predictive
   distribution, summed over the observations of the reference model.
@@ -259,7 +260,7 @@ Each projected draw comes from one draw of the reference model
   \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
   reference model; for new data, the predictions use the same values, so
   the means are exact only for the closed forms. For the zero-inflated
-  families, the fit of \code{phi} leaves out the zero-inflation.
+  families, \code{phi} leaves out the zero-inflation.
   \code{as_brmsfit} gives a
   message and keeps the submodel without the lost signal for
   \code{weibull} with other links and for \code{binomial} with the log

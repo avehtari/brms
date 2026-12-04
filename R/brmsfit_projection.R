@@ -219,11 +219,12 @@
 #'   \item \code{poisson} becomes \code{negbinomial}, \code{binomial}
 #'   becomes \code{beta_binomial}, and \code{zero_inflated_binomial} becomes
 #'   \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
-#'   \code{phi} of each draw minimizes the KL divergence from the integrated
-#'   predictive distribution, summed over the observations of the reference
-#'   model. For \code{negbinomial} and the beta-binomial families of the
-#'   reference model, the integrated distribution includes the
-#'   \code{shape} or \code{phi} of the reference draw.
+#'   \code{phi} of each draw gives the variance that the lost signal adds,
+#'   summed over the observations of the reference model (for the log link
+#'   of \code{negbinomial} without other overdispersion,
+#'   \eqn{1 / shape = \exp(d^2) - 1}). For \code{negbinomial} and the
+#'   beta-binomial families of the reference model, the variance of the
+#'   reference draw is included.
 #'   \item \code{weibull} (log link only): \code{shape} and a shift of the
 #'   intercept minimize the KL divergence from the integrated predictive
 #'   distribution, summed over the observations of the reference model.
@@ -231,7 +232,7 @@
 #'   \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
 #'   reference model; for new data, the predictions use the same values, so
 #'   the means are exact only for the closed forms. For the zero-inflated
-#'   families, the fit of \code{phi} leaves out the zero-inflation.
+#'   families, \code{phi} leaves out the zero-inflation.
 #'   \code{as_brmsfit} gives a
 #'   message and keeps the submodel without the lost signal for
 #'   \code{weibull} with other links and for \code{binomial} with the log
@@ -1226,9 +1227,9 @@ gauss_hermite_normal <- function(n = 10L) {
 # probabilities) to the means of the submodel on the data of the reference
 # model. The probit link without offsets (a = 0, b = 1 / sqrt(1 + d^2)) and
 # the log link of count families (a = d^2 / 2, b = 1) have closed forms. The
-# 'shape' (negbinomial) or 'phi' (beta-binomial families) minimizes the KL
-# divergence from the integrated predictive distribution, and so do 'shape'
-# and a shift of the intercept of weibull.
+# 'shape' (negbinomial) or 'phi' (beta-binomial families) matches the
+# variance of the integrated means; 'shape' and a shift of the intercept of
+# weibull minimize the KL divergence from the integrated distribution.
 # @param draws draws of the submodel from projection_latent_draws() with the
 #   distributional parameters of the reference family
 # @param fit_sub the empty submodel fit (with the family of the result)
@@ -1372,10 +1373,9 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
       b[s] <- exp(ab[2])
     }
     if (!is.null(disp_nm)) {
-      m_new <- inv_link(a[s] + b[s] * u + offs, link)
       disp[s] <- lost_signal_disp(
-        fam_sub$family, mu_nodes = mu_nodes, w = gh$w, m_new = m_new,
-        disp_ref = disp_ref[s], wobs = wobs, trials = trials
+        fam_sub$family, mu_nodes = mu_nodes, w = gh$w,
+        disp_ref = disp_ref[s], wobs = wobs, d = d, log_link = link == "log"
       )
     }
   }
@@ -1473,81 +1473,41 @@ weibull_lost_kl <- function(eta, k_ref, d, gh, wobs, start) {
 }
 
 # overdispersion parameter of one draw of the submodel: 'shape' of
-# negbinomial or 'phi' of the beta-binomial families that minimizes the KL
-# divergence from the integrated predictive distribution (the mixture over
-# the Gauss-Hermite nodes of the reference family, without zero-inflation)
-# to the submodel with the means 'm_new', summed over the observations (at
-# most 500 of them, evenly spaced, for the speed)
+# negbinomial or 'phi' of the beta-binomial families that matches the
+# variance of the means at the Gauss-Hermite nodes (the variance that the
+# lost signal adds), summed over the observations
+# For negbinomial, 1 / shape = 1 / shape_ref + (1 + 1 / shape_ref) * r with
+# r = sum(V) / sum(pbar^2) (exp(d^2) - 1 for the log link). For the
+# beta-binomial families, rho = 1 / (1 + phi) is rho_ref + (1 - rho_ref) * r
+# with r = sum(V) / sum(pbar * (1 - pbar)).
 # @param family_sub the family name of the submodel
 # @param mu_nodes list of the means at the Gauss-Hermite nodes (inside the
 #   support of the family)
 # @param w the Gauss-Hermite weights
-# @param m_new the means of the submodel
 # @param disp_ref the parameter of the reference draw (NULL for poisson and
 #   binomial)
 # @param wobs the observation weights
-# @param trials the numbers of trials (beta-binomial families)
-lost_signal_disp <- function(family_sub, mu_nodes, w, m_new, disp_ref,
-                             wobs, trials, max_obs = 500L) {
+# @param d the SD of the lost signal
+# @param log_link does the family have the log link?
+lost_signal_disp <- function(family_sub, mu_nodes, w, disp_ref, wobs, d,
+                             log_link) {
   eps <- 1e-12
-  nobs <- length(m_new)
-  if (nobs > max_obs) {
-    obs <- unique(round(seq(1, nobs, length.out = max_obs)))
-    mu_nodes <- lapply(mu_nodes, `[`, obs)
-    m_new <- m_new[obs]
-    wobs <- wobs[obs]
-    trials <- trials[obs]
-  }
+  pbar <- Reduce(`+`, Map(`*`, w, mu_nodes))
+  vbar <- pmax(Reduce(`+`, Map(function(wj, m) wj * m^2, w, mu_nodes)) -
+                 pbar^2, 0)
   if (family_sub == "negbinomial") {
-    # the counts that hold almost all of the integrated distribution: for
-    # each node, the quantile that leaves out at most 1e-10 of the mixture
-    qcount <- function(p, m) {
-      if (is.null(disp_ref)) qpois(p, m) else qnbinom(p, disp_ref, mu = m)
+    inv_ref <- if (is.null(disp_ref)) 0 else 1 / disp_ref
+    r <- if (log_link) {
+      expm1(d^2)
+    } else {
+      sum(wobs * vbar) / sum(wobs * pmax(pbar, eps)^2)
     }
-    ymax <- do.call(pmax, Map(function(wj, m) {
-      qcount(1 - min(0.5, 1e-10 / wj), m)
-    }, w, mu_nodes))
-    idx <- rep(seq_along(ymax), ymax + 1)
-    y <- sequence(ymax + 1) - 1
-    dens_ref <- function(m) {
-      if (is.null(disp_ref)) {
-        dpois(y, m[idx])
-      } else {
-        dnbinom(y, disp_ref, mu = m[idx])
-      }
-    }
-  } else {
-    m_new <- pmin(pmax(m_new, eps), 1 - eps)
-    idx <- rep(seq_along(trials), trials + 1)
-    y <- sequence(trials + 1) - 1
-    dens_ref <- function(m) {
-      if (is.null(disp_ref)) {
-        dbinom(y, trials[idx], m[idx])
-      } else {
-        dbeta_binomial(y, trials[idx], m[idx], disp_ref)
-      }
-    }
+    return(1 / max(inv_ref + (1 + inv_ref) * r, 1e-10))
   }
-  pmix <- 0
-  for (j in seq_along(w)) {
-    pmix <- pmix + w[j] * dens_ref(mu_nodes[[j]])
-  }
-  # the grid points with a negligible probability do not matter
-  keep <- pmix > 1e-14
-  wp <- (wobs[idx] * pmix)[keep]
-  y <- y[keep]
-  idx <- idx[keep]
-  loss <- if (family_sub == "negbinomial") {
-    function(lsh) {
-      -sum(wp * dnbinom(y, size = exp(lsh), mu = m_new[idx], log = TRUE))
-    }
-  } else {
-    function(lphi) {
-      -sum(wp * dbeta_binomial(y, trials[idx], m_new[idx], exp(lphi),
-                               log = TRUE))
-    }
-  }
-  exp(optimize(loss, c(log(1e-4), log(1e10)), tol = 1e-8)$minimum)
+  rho_ref <- if (is.null(disp_ref)) 0 else 1 / (1 + disp_ref)
+  r <- sum(wobs * vbar) / sum(wobs * pmax(pbar * (1 - pbar), eps))
+  rho <- min(max(rho_ref + (1 - rho_ref) * r, 1e-10), 1 - 1e-10)
+  1 / rho - 1
 }
 
 # formula of the submodel of a projection

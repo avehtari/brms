@@ -1090,8 +1090,9 @@ test_that("as_brmsfit() holds the lost signal of Poisson models", {
                unname(b_prj[, 1] + d^2 / 2))
   expect_equal(as.vector(as.matrix(fit_prj, variable = "b_x1")),
                unname(b_prj[, 2]))
-  shape <- as.vector(as.matrix(fit_prj, variable = "shape"))
-  expect_true(all(is.finite(shape) & shape > 0))
+  # the variance of the integrated Poisson-lognormal: 1 / shape = exp(d^2) - 1
+  expect_equal(as.vector(as.matrix(fit_prj, variable = "shape")),
+               1 / expm1(d^2))
   pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
   expect_equal(unname(posterior_epred(fit_prj)), sub_rows(pl$pred, keep),
                tolerance = 1e-6)
@@ -1117,6 +1118,11 @@ test_that("as_brmsfit() holds the lost signal of negbinomial models", {
   expect_equal(family(fit_prj)$family, "negbinomial")
   ids_ref <- fit_prj$projpred$draw_ids_ref
   shape_ref <- as.vector(as.matrix(fit_nb, variable = "shape"))[ids_ref]
+  # 1 / shape' = (1 + 1 / shape) exp(d^2) - 1
+  keep <- fit_prj$projpred$draw_ids_prj
+  d <- unname(prj$lost_sd[keep])
+  expect_equal(as.vector(as.matrix(fit_prj, variable = "shape")),
+               1 / ((1 + 1 / shape_ref) * exp(d^2) - 1))
   # the lost signal adds overdispersion
   shape <- as.vector(as.matrix(fit_prj, variable = "shape"))
   expect_true(all(shape < shape_ref))
@@ -1271,24 +1277,33 @@ test_that("the KL fits of the lost signal give the reference values at d = 0", {
   m <- c(2, 5, 10)
   nodes <- rep(list(m), length(gh$w))
   w1 <- rep(1, 3)
-  # all nodes equal: the optimum is the overdispersion of the reference
+  # all nodes equal (no lost signal): the overdispersion of the reference
   expect_equal(
-    brms:::lost_signal_disp("negbinomial", nodes, gh$w, m, disp_ref = 5,
-                            wobs = w1, trials = w1),
-    5, tolerance = 1e-3
+    brms:::lost_signal_disp("negbinomial", nodes, gh$w, disp_ref = 5,
+                            wobs = w1, d = 0, log_link = FALSE),
+    5
   )
   # a Poisson reference: (almost) no overdispersion
   expect_gt(
-    brms:::lost_signal_disp("negbinomial", nodes, gh$w, m, disp_ref = NULL,
-                            wobs = w1, trials = w1),
+    brms:::lost_signal_disp("negbinomial", nodes, gh$w, disp_ref = NULL,
+                            wobs = w1, d = 0, log_link = FALSE),
     1e6
   )
   pr <- c(0.2, 0.5, 0.7)
   expect_equal(
     brms:::lost_signal_disp("beta_binomial", rep(list(pr), length(gh$w)),
-                            gh$w, pr, disp_ref = 20, wobs = w1,
-                            trials = rep(10, 3)),
-    20, tolerance = 1e-3
+                            gh$w, disp_ref = 20, wobs = w1, d = 0,
+                            log_link = FALSE),
+    20
+  )
+  # the identity link of a count family: the variance of the means at the
+  # nodes of a Gaussian lost signal is d^2
+  nodes_id <- lapply(gh$x, function(x) m + 0.5 * x)
+  expect_equal(
+    1 / brms:::lost_signal_disp("negbinomial", nodes_id, gh$w,
+                                disp_ref = NULL, wobs = w1, d = 0.5,
+                                log_link = FALSE),
+    sum(rep(0.25, 3)) / sum(m^2)
   )
   expect_equal(
     brms:::weibull_lost_kl(log(m), k_ref = 2, d = 0, gh = gh, wobs = w1,
