@@ -1310,12 +1310,11 @@ test_that("the KL fits of the lost signal give the reference values at d = 0", {
     sum(rep(0.25, 3)) / sum(m^2)
   )
   expect_equal(
-    brms:::weibull_lost_kl(log(m), k_ref = 2, d = 0, gh = gh, wobs = w1),
+    brms:::weibull_lost_kl(k_ref = 2, d = 0, gh = gh),
     c(0, 2), tolerance = 1e-5
   )
   # with a lost signal, the shape is smaller than without it
-  ak <- brms:::weibull_lost_kl(log(m), k_ref = 2, d = 0.5, gh = gh,
-                               wobs = w1)
+  ak <- brms:::weibull_lost_kl(k_ref = 2, d = 0.5, gh = gh)
   expect_lt(ak[2], 2)
 })
 
