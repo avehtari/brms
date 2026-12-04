@@ -399,7 +399,11 @@ data_sp <- function(bframe, data, data2, prior) {
   if (any(lengths(spframe$Imo) > 0)) {
     # prepare data specific to monotonic effects
     out[[paste0("Imo", p)]] <- max(unlist(spframe$Imo))
-    Xmo <- lapply(unlist(spframe$calls_mo), get_mo_values, data = data)
+    calls_mo <- unlist(spframe$calls_mo)
+    # monotonic splines use the knots of the original data
+    knots_mo <- basis$knots_mo %||% vector("list", length(calls_mo))
+    Xmo <- unname(Map(get_mo_values, calls_mo, knots = knots_mo,
+                      MoreArgs = list(data = data)))
     Xmo_names <- paste0("Xmo", p, "_", seq_along(Xmo))
     c(out) <- setNames(Xmo, Xmo_names)
     if (!is.null(basis$Jmo)) {
@@ -409,9 +413,15 @@ data_sp <- function(bframe, data, data2, prior) {
       Jmo <- as.array(ulapply(Xmo, attr, "max"))
     }
     out[[paste0("Jmo", p)]] <- Jmo
+    ids <- unlist(spframe$ids_mo)
+    for (id in unique(na.omit(ids))) {
+      if (length(unique(Jmo[ids %in% id])) > 1L) {
+        stop2("Monotonic terms with the same 'id' must have simplexes of ",
+              "the same length. Error occurred for id '{id}'.")
+      }
+    }
     # prepare prior concentration of simplex parameters
     simo_coef <- get_simo_labels(spframe, use_id = TRUE)
-    ids <- unlist(spframe$ids_mo)
     for (j in seq_along(simo_coef)) {
       # index of first ID appearance
       j_id <- match(ids[j], ids)

@@ -434,6 +434,15 @@ terms_cs <- function(formula) {
 
 # extract special effects terms
 terms_sp <- function(formula) {
+  # ':' separates the variables of interactions in formula terms
+  mo_colon <- ulapply(all_terms(formula), function(t) {
+    has_mo_colon(str2lang(t))
+  })
+  if (any(mo_colon)) {
+    stop2("The monotonic term '", all_terms(formula)[mo_colon][1],
+          "' contains ':' in its arguments. Write the knots with c() ",
+          "or seq(), as in 'seq(1, 10)'.")
+  }
   types <- c("mo", "me", "mi")
   out <- find_terms(formula, types, complete = FALSE)
   if (!length(out)) {
@@ -452,6 +461,19 @@ terms_sp <- function(formula) {
   # TODO: do we need sp_fake_formula at all?
   # attr(out, "allvars") <- sp_fake_formula(uni_mo, uni_me, uni_mi)
   out
+}
+
+# check if an expression has a 'mo' call with ':' in its arguments
+# @param expr a formula term as a call or a name
+# @return TRUE or FALSE
+has_mo_colon <- function(expr) {
+  if (!is.call(expr)) {
+    return(FALSE)
+  }
+  if (identical(expr[[1]], as.name("mo"))) {
+    return(":" %in% all.names(expr))
+  }
+  any(ulapply(as.list(expr)[-1], has_mo_colon))
 }
 
 # extract spline terms

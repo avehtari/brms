@@ -153,17 +153,55 @@ mi <- function(x, idx = NA) {
 #' Specify a monotonic predictor term in \pkg{brms}. The function does not
 #' evaluate its arguments -- it exists purely to help set up a model.
 #'
-#' @param x An integer variable or an ordered factor to be modeled as monotonic.
+#' @param x An integer variable or an ordered factor to be modeled as
+#'   monotonic. For \code{degree} 1 or 2, \code{x} can also be a numeric
+#'   variable.
 #' @param id Optional character string. All monotonic terms
 #'  with the same \code{id} within one formula will be modeled as
 #'  having the same simplex (shape) parameter vector. If all monotonic terms
 #'  of the same predictor have the same \code{id}, the resulting
 #'  predictions will be conditionally monotonic for all values of
 #'  interacting covariates (Bürkner & Charpentier, 2020).
+#' @param degree Polynomial degree of the monotonic function between the
+#'   knots: \code{0} (steps, the default), \code{1} (linear) or \code{2}
+#'   (quadratic with a continuous first derivative). See 'Details'.
+#' @param knots Optional knots for \code{degree} 1 or 2: either a vector of
+#'   at least two numbers (the boundary knots included) or a single integer,
+#'   the number of knots at the quantiles of the unique values of \code{x}.
+#'   See 'Details'.
 #'
 #' @details See Bürkner and Charpentier (2020) for the underlying theory. For
 #'   detailed documentation of the formula syntax used for monotonic terms,
 #'   see \code{help(brmsformula)} as well as \code{vignette("brms_monotonic")}.
+#'
+#'   \bold{Monotonic splines}
+#'
+#'   With \code{degree = 0}, the effect of \code{x} is a step function with
+#'   one step at each level of \code{x}. With \code{degree} 1 or 2, the
+#'   effect is a monotonic spline of \code{x}. Its parameters are the same:
+#'   the coefficient \code{bsp} is the average change of the effect per knot
+#'   interval, and the simplex \code{simo} gives the share of the total
+#'   change in each basis function. Each basis function increases from 0 to
+#'   1, so the effect is monotonic for all values of the parameters. With
+#'   \code{degree = 1}, the basis functions are linear between two adjacent
+#'   knots, and the effect is linear between the knots. With
+#'   \code{degree = 2}, the basis functions are integrals of linear
+#'   B-splines (quadratic I-splines), and the first derivative of the effect
+#'   is continuous between the first and the last knot. For both degrees,
+#'   every monotonic spline of this degree with these knots has such a
+#'   representation.
+#'
+#'   The knots are fixed with the data of the model, and new data use the
+#'   same knots. For an ordered factor with \code{L} levels, the values are
+#'   the positions \code{0, ..., L - 1}, and these positions are the default
+#'   knots. For an integer variable with at most 11 integers from its
+#'   minimum to its maximum, these integers are the default knots.
+#'   Otherwise, the default is 11 knots at the quantiles of the unique
+#'   values of \code{x}. A single integer in \code{knots} gives the number
+#'   of these quantiles. If \code{x} has at most this number of unique
+#'   values, these values are the knots. The values of \code{knots} must be
+#'   numbers, not names of variables. Below the first knot and above the
+#'   last knot, the effect is constant.
 #'
 #' @seealso \code{\link{brmsformula}}
 #'
@@ -198,15 +236,48 @@ mi <- function(x, idx = NA) {
 #' fit3 <- brm(ls ~ mo(income, id = "i")*x, data = dat)
 #' summary(fit3)
 #' plot(conditional_effects(fit3), points = TRUE)
+#'
+#' # monotonic spline of a continuous predictor
+#' dat$z <- runif(100, 0, 10)
+#' dat$ls2 <- 40 + 30 * plogis(2 * (dat$z - 5)) + rnorm(100, sd = 7)
+#' fit4 <- brm(ls2 ~ mo(z, degree = 2), data = dat)
+#' summary(fit4)
+#' plot(conditional_effects(fit4), points = TRUE)
 #' }
 #'
 #' @export
-mo <- function(x, id = NA) {
+mo <- function(x, id = NA, degree = 0, knots = NULL) {
   # use 'term' for consistency with other special terms
   term <- deparse0(substitute(x))
   id <- as_one_character(id, allow_na = TRUE)
+  degree <- as_one_numeric(degree)
+  if (!degree %in% 0:2) {
+    stop2("Argument 'degree' of 'mo' must be 0, 1, or 2.")
+  }
+  degree <- as.integer(degree)
+  if (!is.null(knots)) {
+    if (degree == 0L) {
+      stop2("Argument 'knots' of 'mo' requires 'degree' 1 or 2.")
+    }
+    knots <- SW(as.numeric(knots))
+    if (!length(knots) || !all(is.finite(knots))) {
+      stop2("Argument 'knots' of 'mo' must contain finite numbers.")
+    }
+    if (length(knots) == 1L) {
+      if (!is_wholenumber(knots) || knots < 2) {
+        stop2("A single value of argument 'knots' of 'mo' must be ",
+              "an integer of at least 2.")
+      }
+    } else {
+      knots <- sort(unique(knots))
+      if (length(knots) < 2L) {
+        stop2("Argument 'knots' of 'mo' must contain at least ",
+              "two different values.")
+      }
+    }
+  }
   label <- deparse0(match.call())
-  out <- nlist(term, id, label)
+  out <- nlist(term, id, degree, knots, label)
   class(out) <- c("mo_term", "sp_term")
   out
 }
@@ -344,12 +415,6 @@ default_mecor <- function(mecor = NULL) {
   if (is.null(mecor)) TRUE else as_one_logical(mecor)
 }
 
-# find names of all variables used in a special effects type
-get_sp_vars <- function(x, type) {
-  sp_terms <- ulapply(get_effect(x, "sp"), all_terms)
-  all_vars(str2formula(get_matches_expr(regex_sp(type), sp_terms)))
-}
-
 # gather information of special effects terms
 # @param x either a formula or a list containing an element "sp"
 # @param data data frame containing the monotonic variables
@@ -376,7 +441,7 @@ frame_sp <- function(x, data) {
 
   out$coef <- rename(out$term)
   calls_cols <- c(paste0("calls_", all_sp_types()), "joint_call")
-  list_cols <- c("vars_mi", "idx_mi", "idx2_mi", "ids_mo", "Imo")
+  list_cols <- c("vars_mi", "idx_mi", "idx2_mi", "ids_mo", "degree_mo", "Imo")
   for (col in c(calls_cols, list_cols)) {
     out[[col]] <- vector("list", nrow(out))
   }
@@ -390,6 +455,7 @@ frame_sp <- function(x, data) {
       nmo <- length(out$calls_mo[[i]])
       out$Imo[[i]] <- (kmo + 1):(kmo + nmo)
       out$ids_mo[[i]] <- rep(NA, nmo)
+      out$degree_mo[[i]] <- rep(0L, nmo)
       kmo <- kmo + nmo
       for (j in seq_along(out$calls_mo[[i]])) {
         mo_term <- out$calls_mo[[i]][[j]]
@@ -397,7 +463,9 @@ frame_sp <- function(x, data) {
         if (length(mo_match) > 1L || nchar(mo_match) < nchar(mo_term)) {
           stop2("The monotonic term '",  mo_term, "' is invalid.")
         }
-        out$ids_mo[[i]][j] <- eval2(mo_term)$id
+        mo_term <- eval2(mo_term)
+        out$ids_mo[[i]][j] <- mo_term$id
+        out$degree_mo[[i]][j] <- mo_term$degree
       }
     }
     # prepare me terms
@@ -600,10 +668,19 @@ get_me_group <- function(term, data) {
 }
 
 # extract mo variables
-get_mo_values <- function(term, data) {
+# @param term a 'mo_term' object or its call as a string
+# @param data data frame containing the monotonic variable
+# @param knots optional knots of the original data ('degree' 1 or 2 only)
+# @return an array of integer codes ('degree' 0) or a matrix of basis
+#   functions ('degree' 1 or 2) with attribute 'max', the length of the
+#   simplex
+get_mo_values <- function(term, data, knots = NULL) {
   term <- get_sp_term(term)
   stopifnot(is.mo_term(term))
   x <- eval2(term$term, data)
+  if (term$degree > 0L) {
+    return(get_mo_basis(x, term, knots = knots))
+  }
   if (is.ordered(x)) {
     # counting starts at zero
     max_value <- length(levels(x)) - 1
@@ -624,6 +701,123 @@ get_mo_values <- function(term, data) {
   x <- as.array(x)
   attr(x, "max") <- max_value
   x
+}
+
+# basis functions of a monotonic spline
+# @param x values of the monotonic variable
+# @param term a 'mo_term' object with 'degree' 1 or 2
+# @param knots optional knots of the original data
+# @return a matrix with one column per element of the simplex and the
+#   attributes 'max' (the number of columns) and 'knots'
+get_mo_basis <- function(x, term, knots = NULL) {
+  positions <- NULL
+  if (is.ordered(x)) {
+    # counting starts at zero
+    positions <- seq_along(levels(x)) - 1
+    x <- as.numeric(x) - 1
+  } else if (!is.numeric(x)) {
+    stop2(
+      "Monotonic predictors must be numeric or ordered factors. ",
+      "Error occurred for variable '", term$term, "'."
+    )
+  }
+  x <- as.vector(x)
+  if (is.null(knots)) {
+    knots <- mo_knots(x, term$knots, positions = positions)
+    if (length(knots) < 2L) {
+      stop2(
+        "Monotonic splines need at least two different knots. ",
+        "Error occurred for variable '", term$term, "'."
+      )
+    }
+  }
+  out <- mo_basis(x, term$degree, knots)
+  attr(out, "max") <- ncol(out)
+  attr(out, "knots") <- knots
+  out
+}
+
+# knots of a monotonic spline
+# @param x values of the monotonic variable
+# @param knots the argument 'knots' of 'mo'
+# @param positions the positions of the levels of an ordered factor
+# @return a sorted vector of unique knots
+mo_knots <- function(x, knots = NULL, positions = NULL) {
+  if (length(knots) > 1L) {
+    return(knots)
+  }
+  if (is.null(knots) && !is.null(positions)) {
+    return(positions)
+  }
+  # the default number of knots
+  nknots <- 11
+  x <- sort(unique(x))
+  if (is.null(knots) && all(is_wholenumber(x)) &&
+      max(x) - min(x) + 1 <= nknots) {
+    return(seq(min(x), max(x)))
+  }
+  nknots <- knots %||% nknots
+  if (length(x) <= nknots) {
+    return(x)
+  }
+  # quantiles of the unique values avoid knots at the same value
+  probs <- seq(0, 1, length.out = nknots)
+  unique(quantile(x, probs = probs, names = FALSE))
+}
+
+# evaluate the basis functions of a monotonic spline
+# @param x numeric values
+# @param degree 1 or 2
+# @param knots sorted vector of unique knots
+# @return a matrix with one column per basis function
+mo_basis <- function(x, degree, knots) {
+  nk <- length(knots)
+  # the basis functions are constant outside of the boundary knots
+  x <- pmin(pmax(x, knots[1]), knots[nk])
+  if (degree == 1L) {
+    # piecewise linear functions from 0 at one knot to 1 at the next knot
+    out <- matrix(0, nrow = length(x), ncol = nk - 1)
+    for (j in seq_cols(out)) {
+      out[, j] <- (x - knots[j]) / (knots[j + 1] - knots[j])
+    }
+    out[] <- pmin(pmax(out, 0), 1)
+    return(out)
+  }
+  # quadratic I-splines: integrals of the linear B-splines with peaks at
+  # the knots, divided by their total integral
+  lower <- knots[c(1, seq_len(nk - 1))]
+  upper <- knots[c(seq(2, nk), nk)]
+  out <- matrix(0, nrow = length(x), ncol = nk)
+  for (j in seq_cols(out)) {
+    lo <- lower[j]
+    mid <- knots[j]
+    hi <- upper[j]
+    rise <- fall <- 0
+    if (mid > lo) {
+      u <- pmin(pmax(x - lo, 0), mid - lo)
+      rise <- u^2 / (2 * (mid - lo))
+    }
+    if (hi > mid) {
+      u <- pmin(pmax(x - mid, 0), hi - mid)
+      fall <- u - u^2 / (2 * (hi - mid))
+    }
+    out[, j] <- (rise + fall) / ((hi - lo) / 2)
+  }
+  # 'mo' multiplies by the number of columns, which is the number of knots
+  # here, so that 'bsp' is the average change per knot interval
+  out * (nk - 1) / nk
+}
+
+# find names of variables in monotonic terms with 'degree' 0
+get_mo0_vars <- function(x) {
+  sp_terms <- ulapply(get_effect(x, "sp"), all_terms)
+  mo_terms <- get_matches_expr(regex_sp("mo"), sp_terms)
+  is_mo0 <- ulapply(mo_terms, function(t) eval2(t)$degree == 0L)
+  mo_terms <- mo_terms[is_mo0]
+  if (!length(mo_terms)) {
+    return(character(0))
+  }
+  all_vars(str2formula(mo_terms))
 }
 
 # prepare 'sp_term' objects
