@@ -215,7 +215,10 @@
 #'   means of the submodel on the data of the reference model. For the
 #'   probit link of binary and ordinal families (without offsets),
 #'   \eqn{a = 0} and \eqn{b = 1 / \sqrt{1 + d^2}}; for the log link of count
-#'   families, \eqn{a = d^2 / 2} and \eqn{b = 1}. These are exact.
+#'   families, \eqn{a = d^2 / 2} and \eqn{b = 1}. These are exact. For the
+#'   logit link (without offsets), \eqn{a = 0} and
+#'   \eqn{b = 1 / \sqrt{1 + \pi d^2 / 8}} (the probit approximation of the
+#'   logistic function).
 #'   \item \code{poisson} becomes \code{negbinomial}, \code{binomial}
 #'   becomes \code{beta_binomial}, and \code{zero_inflated_binomial} becomes
 #'   \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
@@ -1227,7 +1230,9 @@ gauss_hermite_normal <- function(n = 10L) {
 # Gauss-Hermite means of the response (for cumulative: the category
 # probabilities) to the means of the submodel on the data of the reference
 # model. The probit link without offsets (a = 0, b = 1 / sqrt(1 + d^2)) and
-# the log link of count families (a = d^2 / 2, b = 1) have closed forms. The
+# the log link of count families (a = d^2 / 2, b = 1) have exact closed
+# forms; the logit link without offsets uses the probit approximation of the
+# logistic function (a = 0, b = 1 / sqrt(1 + pi * d^2 / 8)). The
 # 'shape' (negbinomial) or 'phi' (beta-binomial families) matches the
 # variance of the integrated means; 'shape' and a shift of the intercept of
 # weibull minimize the KL divergence from the integrated distribution.
@@ -1280,9 +1285,14 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
   trials <- as.vector(sdata[["trials"]] %||% rep(1, nobs))
   gh <- gauss_hermite_normal(getOption("projpred.latent_lost_nodes", 10L))
   eps <- 1e-12
-  # the probit closed form scales eta including the offsets, so it holds
-  # only without offsets
-  probit_exact <- link %in% c("probit", "probit_approx") && all(offs == 0)
+  # the closed forms of the probit link (exact) and of the logit link (the
+  # probit approximation of the logistic function) scale eta including the
+  # offsets, so they hold only without offsets
+  scale_closed <- link %in% c("probit", "probit_approx", "logit") &&
+    all(offs == 0)
+  scale_factor <- function(d) {
+    if (link == "logit") 1 / sqrt(1 + pi * d^2 / 8) else 1 / sqrt(1 + d^2)
+  }
   log_exact <- counts && link == "log"
   # the overdispersion parameter of the reference draws (NULL if none)
   disp_nm <- switch(fam_sub$family,
@@ -1321,8 +1331,8 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     nodes <- lapply(gh$x, function(x) e + d * x)
     if (ordinal) {
       thres <- draws[s, thres_nms]
-      if (probit_exact) {
-        b[s] <- 1 / sqrt(1 + d^2)
+      if (scale_closed) {
+        b[s] <- scale_factor(d)
         next
       }
       pbar <- Reduce(`+`, Map(function(w, x) w * cat_probs(thres, x),
@@ -1339,8 +1349,8 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
         if (binary) pmin(pmax(m, eps), 1 - eps) else pmax(m, eps)
       })
       pbar <- Reduce(`+`, Map(`*`, gh$w, mu_nodes))
-      if (binary && probit_exact) {
-        b[s] <- 1 / sqrt(1 + d^2)
+      if (binary && scale_closed) {
+        b[s] <- scale_factor(d)
       } else if (log_exact) {
         # exp(eta + d^2 / 2) is the mean
         a[s] <- d^2 / 2

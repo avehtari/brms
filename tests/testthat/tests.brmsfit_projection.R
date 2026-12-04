@@ -1193,10 +1193,10 @@ test_that("as_brmsfit() holds the lost signal with the logit link", {
   prj <- project_lost(fit_bern, "x1", seed = 25)
   fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
   keep <- fit_prj$projpred$draw_ids_prj
-  # b is close to the probit approximation of the logistic function
+  # b is the probit approximation of the logistic function
   d <- unname(prj$lost_sd[keep])
-  expect_equal(fit_prj$projpred$lost_signal$b, 1 / sqrt(1 + pi * d^2 / 8),
-               tolerance = 0.05)
+  expect_equal(fit_prj$projpred$lost_signal$b, 1 / sqrt(1 + pi * d^2 / 8))
+  expect_equal(fit_prj$projpred$lost_signal$a, rep(0, length(d)))
   pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
   expect_lt(max(abs(posterior_epred(fit_prj) - sub_rows(pl$pred, keep))),
             0.02)
