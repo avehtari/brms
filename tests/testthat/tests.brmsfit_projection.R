@@ -6,6 +6,10 @@ skip_if_not_installed("projpred", "3.0.0")
 SM <- suppressMessages
 SW <- suppressWarnings
 
+# Most latent tests compare the result with projpred's predictions without
+# the lost signal; projpred versions without the lost signal ignore the option
+withr::local_options(projpred.latent_lost = "none")
+
 # Reference model fit without Stan: an empty brmsfit with draws from the
 # normal approximation of a GLM fit, in 'nchains' chains. The projections of
 # the tests are GLM projections, so these tests do not compile a model.
@@ -1024,6 +1028,145 @@ test_that("as_brmsfit() converts latent projections of families with trials", {
   expect_equal(as.vector(as.matrix(fit_prj_fix, variable = "phi")),
                rep(5, ndraws(fit_prj_fix)))
   expect_converted(fit_prj_fix, prj_fix, "fixed phi")
+})
+
+# projpred versions with the lost signal of the latent projection
+projpred_has_lost <- exists("latent_lost_sd", envir = asNamespace("projpred"))
+
+# latent projection with the lost signal ("draws")
+project_lost <- function(fit, terms, seed, ...) {
+  withr::with_options(list(projpred.latent_lost = "draws"),
+                      project_latent(fit, terms, seed = seed, ...))
+}
+
+# log of the mean over the draws of exp() of a log likelihood matrix
+lpd_mean <- function(ll) {
+  apply(ll, 2, function(x) max(x) + log(mean(exp(x - max(x)))))
+}
+
+test_that("as_brmsfit() holds the lost signal of the latent projection", {
+  skip_if_not(projpred_has_lost)
+  # Poisson: negbinomial with the mean exp(eta + d^2 / 2) and
+  # 1 / shape = exp(d^2) - 1
+  prj <- project_lost(fit_pois, "x1", seed = 21)
+  expect_message(fit_prj <- SW(as_brmsfit(prj, loo = FALSE)),
+                 "family 'negbinomial' instead of 'poisson'")
+  expect_equal(family(fit_prj)$family, "negbinomial")
+  keep <- fit_prj$projpred$draw_ids_prj
+  d <- unname(prj$lost_sd[keep])
+  expect_true(all(d > 0))
+  expect_equal(fit_prj$projpred$lost_signal$sd, d)
+  expect_equal(fit_prj$projpred$family_ref$family, "poisson")
+  b_prj <- as.matrix(prj)[keep, c("b_Intercept", "b_x1")]
+  expect_equal(as.vector(as.matrix(fit_prj, variable = "b_Intercept")),
+               unname(b_prj[, 1] + d^2 / 2))
+  expect_equal(as.vector(as.matrix(fit_prj, variable = "b_x1")),
+               unname(b_prj[, 2]))
+  expect_equal(as.vector(as.matrix(fit_prj, variable = "shape")),
+               1 / (exp(d^2) - 1))
+  # the means are those of projpred (Gauss-Hermite), the lpd is close
+  pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
+  expect_equal(unname(posterior_epred(fit_prj)), sub_rows(pl$pred, keep),
+               tolerance = 1e-6)
+  expect_lt(abs(sum(lpd_mean(log_lik(fit_prj))) -
+                  sum(lpd_mean(sub_rows(pl$lpd, keep)))), 0.5)
+
+  # probit: the coefficients and thresholds times 1 / sqrt(1 + d^2) give
+  # the integrated probabilities
+  fit_bp <- ref_fit_draws(yb ~ x1 + x2, dat, bernoulli("probit"),
+                          cf = c(b_Intercept = 0.2, b_x1 = 1, b_x2 = 0.8))
+  prj <- project_lost(fit_bp, "x1", seed = 22)
+  fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+  expect_equal(family(fit_prj)$family, "bernoulli")
+  keep <- fit_prj$projpred$draw_ids_prj
+  cf <- 1 / sqrt(1 + prj$lost_sd[keep]^2)
+  b_prj <- as.matrix(prj)[keep, c("b_Intercept", "b_x1")]
+  expect_equal(
+    as.vector(as.matrix(fit_prj, variable = c("b_Intercept", "b_x1"))),
+    as.vector(b_prj * cf)
+  )
+  pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
+  expect_equal(unname(posterior_epred(fit_prj)), sub_rows(pl$pred, keep),
+               tolerance = 1e-5)
+  fit_cp <- ref_fit_draws(
+    yo ~ x1 + x2, dat, cumulative("probit"),
+    cf = c(b_x1 = 1, b_x2 = 0.8, `b_Intercept[1]` = -0.5,
+           `b_Intercept[2]` = 0.5)
+  )
+  prj <- project_lost(fit_cp, "x1", seed = 23)
+  fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+  keep <- fit_prj$projpred$draw_ids_prj
+  ep <- projpred::proj_epred(prj)
+  expect_equal(unname(posterior_epred(fit_prj)),
+               unname(unclass(ep)[keep, , , drop = FALSE]), tolerance = 1e-5)
+
+  # logit: the fitted change a + b * eta gives means close to projpred's
+  fit_bern <- ref_fit_glm(yb ~ x1 + x2, dat, bernoulli())
+  prj <- project_lost(fit_bern, "x1", seed = 24)
+  fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+  keep <- fit_prj$projpred$draw_ids_prj
+  expect_true(all(fit_prj$projpred$lost_signal$b < 1))
+  pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
+  expect_lt(max(abs(posterior_epred(fit_prj) - sub_rows(pl$pred, keep))),
+            0.02)
+
+  # no approximation for the identity link of weibull: the old draws
+  fit_wi <- ref_fit_draws(ypos ~ x1 + x2, dat, weibull("identity"),
+                          cf = c(b_Intercept = 1.5, b_x1 = 0.5, b_x2 = 0.3),
+                          aux = list(shape = 2))
+  prj <- project_lost(fit_wi, "x1", seed = 26)
+  expect_message(fit_prj <- SW(as_brmsfit(prj, loo = FALSE)),
+                 "family 'weibull' with link 'identity'")
+  expect_null(fit_prj$projpred$lost_signal)
+  ids_ref <- fit_prj$projpred$draw_ids_ref
+  expect_equal(as.vector(as.matrix(fit_prj, variable = "shape")),
+               as.vector(as.matrix(fit_wi, variable = "shape"))[ids_ref])
+})
+
+test_that("as_brmsfit() without a lost signal gives the old submodel", {
+  skip_if_not(projpred_has_lost)
+  prj <- project_lost(fit_pois, "x1", seed = 27)
+  prj_none <- project_latent(fit_pois, "x1", seed = 27)
+  fit_none <- SW(as_brmsfit(prj_none, loo = FALSE))
+  expect_equal(family(fit_none)$family, "poisson")
+  expect_null(fit_none$projpred$lost_signal)
+  # a projection of projpred versions without the lost signal
+  prj_old <- prj
+  prj_old$lost_sd <- NULL
+  fit_old <- SW(as_brmsfit(prj_old, loo = FALSE))
+  expect_equal(family(fit_old)$family, "poisson")
+  expect_equal(as.matrix(fit_old), as.matrix(fit_none))
+})
+
+test_that("as_brmsfit() holds the lost signal of families with trials", {
+  skip_if_not(projpred_has_lost)
+  skip_if_not(
+    exists("latent_oscale_families", envir = asNamespace("brms")) &&
+      "beta_binomial" %in% names(brms:::latent_oscale_families())
+  )
+  dat_tr <- dat
+  dat_tr$ytr <- rbinom(n, 10, plogis(0.3 + 0.8 * dat$x1 + 0.8 * dat$x2))
+  for (fam in list(binomial(), beta_binomial())) {
+    aux <- if (fam$family == "beta_binomial") list(phi = 20)
+    fit <- ref_fit_draws(ytr | trials(10) ~ x1 + x2, dat_tr, fam,
+                         cf = c(b_Intercept = 0.3, b_x1 = 0.8, b_x2 = 0.8),
+                         aux = aux)
+    prj <- project_lost(fit, "x1", seed = 28)
+    fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+    expect_equal(family(fit_prj)$family, "beta_binomial")
+    keep <- fit_prj$projpred$draw_ids_prj
+    phi <- as.vector(as.matrix(fit_prj, variable = "phi"))
+    expect_true(all(is.finite(phi) & phi > 0))
+    if (!is.null(aux)) {
+      # the lost signal adds overdispersion
+      ids_ref <- fit_prj$projpred$draw_ids_ref
+      expect_true(all(phi < as.vector(as.matrix(fit, variable = "phi"))[ids_ref]))
+    }
+    pl <- SM(projpred::proj_linpred(prj, transform = TRUE,
+                                    integrated = FALSE))
+    expect_lt(abs(sum(lpd_mean(log_lik(fit_prj))) -
+                    sum(lpd_mean(sub_rows(pl$lpd, keep)))), 0.5)
+  }
 })
 
 # projpred versions without mo() terms give an error for them

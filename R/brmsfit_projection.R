@@ -195,6 +195,44 @@
 #'   reference draw minus the projected intercept.
 #'   }
 #'
+#'   \pkg{projpred} versions with the argument \code{latent_lost} of
+#'   \code{\link[projpred:extend_family]{extend_family}} integrate the
+#'   response-scale results of a submodel over the signal of the reference
+#'   model that the submodel does not predict (the lost signal), as Gaussian
+#'   noise on the latent scale with the SD \eqn{d} of each projected draw
+#'   (element \code{lost_sd} of the projection). \code{as_brmsfit} then
+#'   changes the submodel so that its predictive distribution approximates
+#'   the integrated one:
+#'   \itemize{
+#'   \item The linear predictor \eqn{\eta} (without offsets) of each draw
+#'   becomes \eqn{a + b \eta}: the intercept \eqn{\alpha} becomes
+#'   \eqn{a + b \alpha}, and the other coefficients, the group-level effects
+#'   and SDs and the smooth-term parameters are multiplied by \eqn{b}. For
+#'   \code{cumulative}, each threshold \eqn{\theta_k} becomes
+#'   \eqn{a + b \theta_k}. \eqn{a} and \eqn{b} minimize the Kullback-Leibler divergence
+#'   from the means of the integrated predictive distribution (Gauss-Hermite
+#'   quadrature) to the means of the submodel on the data of the reference
+#'   model. For the probit link of binary and ordinal families (without
+#'   offsets), \eqn{a = 0} and \eqn{b = 1 / \sqrt{1 + d^2}}; for the log
+#'   link of count families, \eqn{a = d^2 / 2} and \eqn{b = 1}. These are
+#'   exact.
+#'   \item \code{poisson} becomes \code{negbinomial}, \code{binomial}
+#'   becomes \code{beta_binomial}, and \code{zero_inflated_binomial} becomes
+#'   \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
+#'   \code{phi} of each draw gives the variance that the lost signal adds,
+#'   averaged over the observations. For \code{negbinomial} and the
+#'   beta-binomial families of the reference model, it is added to the
+#'   variance of the reference draw.
+#'   \item \code{weibull} (log link only): \code{shape} and the intercept
+#'   give the variance and the mean of the logarithm of the response with
+#'   the lost signal.
+#'   }
+#'   \code{as_brmsfit} gives a message and keeps the submodel without the
+#'   lost signal for \code{weibull} with other links and for
+#'   \code{binomial} with the log link. The stored validated elpd is the
+#'   elpd of \pkg{projpred}; the LOO without validated search uses the
+#'   approximation.
+#'
 #'   If \code{latent} of the \code{vsel} method differs from the projection
 #'   approach of the search, \code{as_brmsfit} makes a new reference model
 #'   with \code{get_refmodel} and projects onto the first \code{nterms}
@@ -549,11 +587,6 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
                 "of '", family$family, "': its '", dp, "' holds the signal ",
                 "of the reference model that the submodel does not predict ",
                 "(the lost signal of the latent projection).")
-      }
-      if (lost$no_intercept) {
-        message("The submodel has no intercept, so its mean approximates ",
-                "the mean with the lost signal of the latent projection ",
-                "only by a scaled linear predictor.")
       }
     }
   } else if (family$family == "negbinomial") {
@@ -1191,8 +1224,7 @@ gauss_hermite_normal <- function(n = 10L) {
 # @param family_ref the family of the reference model
 # @param lost_sd the SD of the lost signal of each row of 'draws'
 # @param chain the chain of each row of 'draws'
-# @return a list with the new 'draws', the vectors 'a' and 'b', and
-#   'no_intercept' (TRUE if the submodel has no intercept, so a = 0)
+# @return a list with the new 'draws' and the vectors 'a' and 'b'
 projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
                                   chain) {
   fam_ref <- family_ref$family
@@ -1204,7 +1236,10 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
   nms <- colnames(draws)
   ordinal <- is_ordinal(fam_sub)
   thres_nms <- grep("^b_Intercept\\[", nms, value = TRUE)
-  has_icpt <- ordinal || "b_Intercept" %in% nms
+  # (projection_formula() gives each submodel an intercept)
+  if (!ordinal && !"b_Intercept" %in% nms) {
+    stop2("The latent projection has no intercept.")
+  }
   # the linear predictor of the submodel, with placeholders for the
   # distributional parameters of a new family
   expected <- projection_par_names(fit_sub)
@@ -1230,20 +1265,14 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
   rho <- getOption("brms.projection_rho", "mean")
   disp_sum <- rep(NA_real_, ndr)
   eps <- 1e-12
-  # the closed forms scale or shift eta including the offsets, so they hold
-  # only without offsets (probit) or with an intercept (log link)
-  no_offs <- all(offs == 0)
-  probit_exact <- link %in% c("probit", "probit_approx") && no_offs
-  log_exact <- link == "log" && has_icpt
-  # (a, b) that minimize 'loss'; without an intercept, a = 0
+  # the probit closed form scales eta including the offsets, so it holds
+  # only without offsets
+  probit_exact <- link %in% c("probit", "probit_approx") && all(offs == 0)
+  log_exact <- link == "log"
+  # (a, b) that minimize 'loss'
   fit_ab <- function(loss) {
-    if (has_icpt) {
-      optim(c(0, 1), loss, method = "BFGS",
-            control = list(reltol = 1e-12))$par
-    } else {
-      c(0, optimize(function(bb) loss(c(0, bb)), c(0, 2),
-                    tol = 1e-10)$minimum)
-    }
+    optim(c(0, 1), loss, method = "BFGS",
+          control = list(reltol = 1e-12))$par
   }
   cat_probs <- function(th, et) {
     cdf <- inv_link(outer(-et, th, "+"), link)
@@ -1354,13 +1383,11 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     euler <- -digamma(1)
     shift <- (lgamma(1 + 1 / k_new) + euler / k_new) -
       (lgamma(1 + 1 / k) + euler / k)
-    if (has_icpt) {
-      a <- shift
-      draws[, "b_Intercept"] <- draws[, "b_Intercept"] + shift
-    }
+    a <- shift
+    draws[, "b_Intercept"] <- draws[, "b_Intercept"] + shift
     draws[, "shape"] <- k_new
   }
-  list(draws = draws, a = a, b = b, no_intercept = !has_icpt)
+  list(draws = draws, a = a, b = b)
 }
 
 # formula of the submodel of a projection
