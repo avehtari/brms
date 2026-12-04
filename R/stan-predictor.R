@@ -1016,6 +1016,9 @@ stan_sp <- function(bframe, prior, stanvars, threads, normalize, ...) {
   which_Imo <- which(lengths(spframe$Imo) > 0)
   if (any(which_Imo)) {
     str_add(out$fun) <- "  #include 'fun_monotonic.stan'\n"
+    if (any(unlist(spframe$degree_mo) > 0L)) {
+      str_add(out$fun) <- "  #include 'fun_monotonic_spline.stan'\n"
+    }
     str_add(out$data) <- glue(
       "  int<lower=1> Imo{p};  // number of monotonic variables\n",
       "  array[Imo{p}] int<lower=1> Jmo{p};  // length of simplexes\n"
@@ -1028,12 +1031,22 @@ stan_sp <- function(bframe, prior, stanvars, threads, normalize, ...) {
         id <- spframe$ids_mo[[i]][[k]]
         # index of first ID appearance
         j_id <- match(id, ids)
-        str_add(out$data) <- glue(
-          "  array[N{resp}] int Xmo{p}_{j};  // monotonic variable\n"
-        )
-        str_add(out$pll_args) <- glue(
-          ", array[] int Xmo{p}_{j}, vector simo{p}_{j}"
-        )
+        if (spframe$degree_mo[[i]][[k]] > 0L) {
+          str_add(out$data) <- glue(
+            "  matrix[N{resp}, Jmo{p}[{j}]] Xmo{p}_{j};",
+            "  // monotonic spline basis\n"
+          )
+          str_add(out$pll_args) <- glue(
+            ", data matrix Xmo{p}_{j}, vector simo{p}_{j}"
+          )
+        } else {
+          str_add(out$data) <- glue(
+            "  array[N{resp}] int Xmo{p}_{j};  // monotonic variable\n"
+          )
+          str_add(out$pll_args) <- glue(
+            ", array[] int Xmo{p}_{j}, vector simo{p}_{j}"
+          )
+        }
         if (is.na(id) || j_id == j) {
           # no ID or first appearance of the ID
           str_add(out$data) <- glue(

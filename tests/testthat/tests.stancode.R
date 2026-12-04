@@ -1325,6 +1325,37 @@ test_that("monotonic effects appear in the Stan code", {
   )
 })
 
+test_that("monotonic splines appear in the Stan code", {
+  dat <- data.frame(y = rnorm(30), x = seq(0.5, 15, 0.5),
+                    x1 = rep(1:5, 6), z = rnorm(30))
+
+  scode <- stancode(y ~ mo(x, degree = 2) + mo(x1):z, dat)
+  expect_match2(scode, "real mo(vector scale, row_vector x) {")
+  expect_match2(scode, "matrix[N, Jmo[1]] Xmo_1;")
+  expect_match2(scode, "array[N] int Xmo_2;")
+  expect_match2(scode, "mu[n] += (bsp[1]) * mo(simo_1, Xmo_1[n])")
+  expect_match2(scode, "(bsp[2]) * mo(simo_2, Xmo_2[n]) * Csp_1[n];")
+
+  scode <- stancode(y ~ mo(x1), dat)
+  expect_true(!grepl("row_vector x", scode))
+
+  scode <- stancode(y ~ mo(x, degree = 1), dat, threads = threading(2))
+  expect_match2(scode, "data matrix Xmo_1, vector simo_1")
+  expect_match2(scode, "mo(simo_1, Xmo_1[nn])")
+
+  scode <- stancode(bf(y ~ 1, sigma ~ mo(x, degree = 1)), dat)
+  expect_match2(scode, "matrix[N, Jmo_sigma[1]] Xmo_sigma_1;")
+  expect_match2(scode, "mo(simo_sigma_1, Xmo_sigma_1[n])")
+
+  scode <- stancode(y ~ mo(x, degree = 1) + (mo(x, degree = 1) | x1), dat)
+  expect_match2(scode, "(bsp[1] + r_1_2[J_1[n]]) * mo(simo_1, Xmo_1[n])")
+
+  scode <- stancode(y ~ mo(x1) * mo(x, degree = 2), dat)
+  expect_match2(scode, "mo(simo_3, Xmo_3[n]) * mo(simo_4, Xmo_4[n])")
+  expect_match2(scode, "array[N] int Xmo_3;")
+  expect_match2(scode, "matrix[N, Jmo[4]] Xmo_4;")
+})
+
 test_that("Stan code for non-linear models is correct", {
   flist <- list(a ~ x, b ~ z + (1|g))
   data <- data.frame(
@@ -2753,6 +2784,72 @@ test_that("to_vector() is correctly removed from prior of SD parameters", {
   )
   expect_match2(scode, "prior_sd_1__1 = normal_rng(0,0.1);")
   expect_match2(scode, "prior_sd_1__2 = normal_rng(0,0.01);")
+})
+
+test_that("priors with tags can be sampled", {
+  dat <- data.frame(y = rnorm(10), x1 = rnorm(10), x2 = rnorm(10))
+  bprior <- prior(normal(0, 1), class = b, coef = x1, tag = "t1") +
+    prior(normal(0, 5), class = b, coef = x2) +
+    prior(student_t(3, 0, 2), class = sigma, tag = "t2")
+  scode <- stancode(y ~ x1 + x2, dat, prior = bprior, sample_prior = TRUE)
+  expect_match2(scode, "lprior_t1 += normal_lpdf(b[1] | 0, 1);")
+  expect_match2(scode, "real prior_b__1 = normal_rng(0,1);")
+  expect_match2(scode, "real prior_b__2 = normal_rng(0,5);")
+  expect_match2(scode, "real prior_sigma = student_t_rng(3,0,2);")
+  expect_true(!grepl("= _rng(", scode, fixed = TRUE))
+
+  # tagged priors of a whole class, of SDs and of correlations
+  bprior <- prior(normal(0, 1), class = sd, tag = "t1") +
+    prior(normal(0, 5), class = b, tag = "t2") +
+    prior(normal(0, 10), class = "Intercept", tag = "t3") +
+    prior(lkj_corr_cholesky(3), class = "L", group = "visit", tag = "t4")
+  scode <- stancode(
+    count ~ zBase * Trt + (1 | patient) + (1 + Trt | visit),
+    data = epilepsy, family = poisson(), prior = bprior,
+    sample_prior = TRUE
+  )
+  expect_match2(scode, "real prior_b = normal_rng(0,5);")
+  expect_match2(scode, "real prior_Intercept = normal_rng(0,10);")
+  expect_match2(scode, "real prior_sd_1 = normal_rng(0,1);")
+  expect_match2(scode, "real prior_cor_2 = lkj_corr_rng(M_2,3)[1, 2];")
+  expect_true(!grepl("= _rng(", scode, fixed = TRUE))
+})
+
+test_that("tags of SD priors are kept for SDs of the same ID", {
+  dat <- data.frame(y = rnorm(40), g = rep(1:8, 5), x = rnorm(40))
+  bform <- bf(y ~ x + (1 | p | g), sigma ~ (1 | p | g))
+  # different priors with different tags
+  bprior <- prior(normal(0, 1), class = sd, tag = "a") +
+    prior(normal(0, 2), class = sd, dpar = sigma, tag = "b")
+  scode <- stancode(bform, dat, prior = bprior)
+  expect_match2(scode, "lprior_a += normal_lpdf(sd_1[1] | 0, 1)")
+  expect_match2(scode, "lprior_b += normal_lpdf(sd_1[2] | 0, 2)")
+
+  # equal priors with different tags
+  bprior <- prior(normal(0, 1), class = sd, tag = "a") +
+    prior(normal(0, 1), class = sd, dpar = sigma, tag = "b")
+  scode <- stancode(bform, dat, prior = bprior)
+  expect_match2(scode, "lprior_a += normal_lpdf(sd_1[1] | 0, 1)")
+  expect_match2(scode, "lprior_b += normal_lpdf(sd_1[2] | 0, 1)")
+
+  # equal priors with a tag on the second prior only
+  bprior <- prior(normal(0, 1), class = sd) +
+    prior(normal(0, 1), class = sd, dpar = sigma, tag = "b")
+  scode <- stancode(bform, dat, prior = bprior)
+  expect_match2(scode, "lprior += normal_lpdf(sd_1[1] | 0, 1)")
+  expect_match2(scode, "lprior_b += normal_lpdf(sd_1[2] | 0, 1)")
+
+  # different priors with a tag on the first prior only
+  bprior <- prior(normal(0, 1), class = sd, tag = "a") +
+    prior(normal(0, 2), class = sd, dpar = sigma)
+  scode <- stancode(bform, dat, prior = bprior)
+  expect_match2(scode, "lprior_a += normal_lpdf(sd_1[1] | 0, 1)")
+  expect_match2(scode, "lprior += normal_lpdf(sd_1[2] | 0, 2)")
+
+  # one group-level prior with a tag
+  bprior <- prior(normal(0, 1), class = sd, group = g, tag = "a")
+  scode <- stancode(bform, dat, prior = bprior)
+  expect_match2(scode, "lprior_a += normal_lpdf(sd_1 | 0, 1)")
 })
 
 test_that("Dirichlet priors can be flexibly included", {

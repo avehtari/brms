@@ -4,10 +4,12 @@
 \alias{mo}
 \title{Monotonic Predictors in \pkg{brms} Models}
 \usage{
-mo(x, id = NA)
+mo(x, id = NA, degree = 0, knots = NULL)
 }
 \arguments{
-\item{x}{An integer variable or an ordered factor to be modeled as monotonic.}
+\item{x}{An integer variable or an ordered factor to be modeled as
+monotonic. For \code{degree} 1 or 2, \code{x} can also be a numeric
+variable.}
 
 \item{id}{Optional character string. All monotonic terms
 with the same \code{id} within one formula will be modeled as
@@ -15,6 +17,15 @@ having the same simplex (shape) parameter vector. If all monotonic terms
 of the same predictor have the same \code{id}, the resulting
 predictions will be conditionally monotonic for all values of
 interacting covariates (Bürkner & Charpentier, 2020).}
+
+\item{degree}{Polynomial degree of the monotonic function between the
+knots: \code{0} (steps, the default), \code{1} (linear) or \code{2}
+(quadratic with a continuous first derivative). See 'Details'.}
+
+\item{knots}{Optional knots for \code{degree} 1 or 2: either a vector of
+at least two numbers (the boundary knots included) or a single integer,
+the number of knots at the quantiles of the unique values of \code{x}.
+See 'Details'.}
 }
 \description{
 Specify a monotonic predictor term in \pkg{brms}. The function does not
@@ -24,6 +35,35 @@ evaluate its arguments -- it exists purely to help set up a model.
 See Bürkner and Charpentier (2020) for the underlying theory. For
   detailed documentation of the formula syntax used for monotonic terms,
   see \code{help(brmsformula)} as well as \code{vignette("brms_monotonic")}.
+
+  \bold{Monotonic splines}
+
+  With \code{degree = 0}, the effect of \code{x} is a step function with
+  one step at each level of \code{x}. With \code{degree} 1 or 2, the
+  effect is a monotonic spline of \code{x}. Its parameters are the same:
+  the coefficient \code{bsp} is the average change of the effect per knot
+  interval, and the simplex \code{simo} gives the share of the total
+  change in each basis function. Each basis function increases from 0 to
+  1, so the effect is monotonic for all values of the parameters. With
+  \code{degree = 1}, the basis functions are linear between two adjacent
+  knots, and the effect is linear between the knots. With
+  \code{degree = 2}, the basis functions are integrals of linear
+  B-splines, the quadratic I-splines of Ramsay (1988), and the first
+  derivative of the effect is continuous between the first and the last
+  knot. Meyer (2008) shows that for these bases, every monotonic spline
+  of this degree with these knots has such a representation.
+
+  The knots are fixed with the data of the model, and new data use the
+  same knots. For an ordered factor with \code{L} levels, the values are
+  the positions \code{0, ..., L - 1}, and these positions are the default
+  knots. For an integer variable with at most 11 integers from its
+  minimum to its maximum, these integers are the default knots.
+  Otherwise, the default is 11 knots at the quantiles of the unique
+  values of \code{x}. A single integer in \code{knots} gives the number
+  of these quantiles. If \code{x} has at most this number of unique
+  values, these values are the knots. The values of \code{knots} must be
+  numbers, not names of variables. Below the first knot and above the
+  last knot, the effect is constant.
 }
 \examples{
 \dontrun{
@@ -51,6 +91,13 @@ plot(conditional_effects(fit2), points = TRUE)
 fit3 <- brm(ls ~ mo(income, id = "i")*x, data = dat)
 summary(fit3)
 plot(conditional_effects(fit3), points = TRUE)
+
+# monotonic spline of a continuous predictor
+dat$z <- runif(100, 0, 10)
+dat$ls2 <- 40 + 30 * plogis(2 * (dat$z - 5)) + rnorm(100, sd = 7)
+fit4 <- brm(ls2 ~ mo(z, degree = 2), data = dat)
+summary(fit4)
+plot(conditional_effects(fit4), points = TRUE)
 }
 
 }
@@ -58,6 +105,12 @@ plot(conditional_effects(fit3), points = TRUE)
 Bürkner P. C. & Charpentier E. (2020). Modeling Monotonic Effects of Ordinal
 Predictors in Regression Models. British Journal of Mathematical and
 Statistical Psychology. doi:10.1111/bmsp.12195
+
+Meyer M. C. (2008). Inference Using Shape-Restricted Regression Splines.
+The Annals of Applied Statistics, 2(3), 1013-1033. doi:10.1214/08-AOAS167
+
+Ramsay J. O. (1988). Monotone Regression Splines in Action. Statistical
+Science, 3(4), 425-441. doi:10.1214/ss/1177012761
 }
 \seealso{
 \code{\link{brmsformula}}

@@ -399,6 +399,8 @@ frame_basis_sp <- function(x, data, ...) {
     spframe <- frame_sp(x, data)
     Xmo <- lapply(unlist(spframe$calls_mo), get_mo_values, data = data)
     out$Jmo <- as.array(ulapply(Xmo, attr, "max"))
+    # knots of monotonic splines ('NULL' for 'degree' 0)
+    out$knots_mo <- lapply(Xmo, attr, "knots")
   }
   out
 }
