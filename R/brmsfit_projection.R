@@ -1479,6 +1479,10 @@ projection_par_names <- function(fit) {
   # population-level effects: one design matrix per linear predictor
   x_nms <- grep("^X(_[[:alnum:]]+)?$", names(sdata), value = TRUE)
   for (x_nm in x_nms) {
+    if (!NCOL(sdata[[x_nm]])) {
+      # (an ordinal model without predictors has no columns in 'X')
+      next
+    }
     sfx <- sub("^X_?", "", x_nm)
     pfx <- if (nzchar(sfx)) paste0("b_", sfx, "_") else "b_"
     out <- c(out, paste0(pfx, colnames(sdata[[x_nm]])))

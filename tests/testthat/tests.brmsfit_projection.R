@@ -1030,6 +1030,21 @@ test_that("as_brmsfit() converts latent projections of families with trials", {
   expect_converted(fit_prj_fix, prj_fix, "fixed phi")
 })
 
+test_that("as_brmsfit() converts a cumulative submodel without predictors", {
+  fit_cum <- ref_fit_draws(
+    yo ~ x1 + x2, dat, cumulative(),
+    cf = c(b_x1 = 1, b_x2 = 0, `b_Intercept[1]` = -0.5,
+           `b_Intercept[2]` = 0.5)
+  )
+  prj <- project_latent(fit_cum, character(0), seed = 29)
+  fit_prj <- SW(as_brmsfit(prj, loo = FALSE))
+  thres_nms <- c("b_Intercept[1]", "b_Intercept[2]")
+  expect_setequal(variables(fit_prj), thres_nms)
+  keep <- fit_prj$projpred$draw_ids_prj
+  pl <- projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE)
+  expect_equal(unname(log_lik(fit_prj)), sub_rows(pl$lpd, keep))
+})
+
 # projpred versions with the lost signal of the latent projection
 projpred_has_lost <- exists("latent_lost_sd", envir = asNamespace("projpred"))
 
