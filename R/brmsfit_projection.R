@@ -57,7 +57,9 @@
 #'   search: a LOO of the submodel, computed with the importance ratios of
 #'   the reference model. It does not include the selection of the predictor
 #'   terms. If \code{x} has no validated elpd (see below), this LOO is the
-#'   \code{"loo"} criterion.
+#'   \code{"loo"} criterion. \code{print()} of this LOO starts with a header.
+#'   The header says that the elpd does not include the selection of the
+#'   predictor terms, and gives the reason if it is known.
 #'
 #'   \code{\link[projpred:cv_varsel]{cv_varsel}} with
 #'   \code{validate_search = TRUE} computes an elpd that includes the
@@ -333,11 +335,13 @@ as_brmsfit.vsel <- function(x, nterms = NULL, ndraws = NULL, loo = TRUE,
   out <- projection_to_brmsfit(prj, loo = loo)
   if (loo) {
     family_name <- family(x$refmodel$fit)$family
-    message_nonvalidated(paste0(
+    reason <- paste0(
       "the search used the ", projection_approach(!latent, family_name),
       " projection, but the submodel uses the ",
       projection_approach(latent, family_name), " projection"
-    ))
+    )
+    message_nonvalidated(reason)
+    attr(out$criteria$loo, "nonvalidated_reason") <- reason
   }
   out
 }
@@ -650,16 +654,20 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
       }
     )
     fit_sub$criteria$loo <- loo_is
-    val <- validated_info(vsel, pred_terms)
+    # the reason why the 'loo' criterion is the LOO without validated search
+    nv_env <- new.env()
+    val <- with_nonvalidated_reason(validated_info(vsel, pred_terms), nv_env)
     loo_validated <- FALSE
     if (!is.null(val)) {
-      loo_val <- projection_loo_validated(fit_sub, fit, vsel, val, loo_is)
+      loo_val <- with_nonvalidated_reason(
+        projection_loo_validated(fit_sub, fit, vsel, val, loo_is), nv_env
+      )
       if (!is.null(loo_val)) {
         fit_sub$criteria[[val$criterion]] <- loo_val
         loo_validated <- TRUE
         # loo(validated = FALSE), and loo() without a 'loo' criterion, give
         # the LOO without validated search with these Pareto k warnings
-        fit_sub$projpred$loo <- loo_is
+        fit_sub$projpred$loo <- as_projpred_loo_nv(loo_is, length(pred_terms))
         fit_sub$projpred$loo_warnings <- ulapply(warns, conditionMessage)
         if (val$criterion == "loo") {
           if (!is.null(loo_is$psis_object)) {
@@ -684,6 +692,9 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
       }
     }
     if (!loo_validated) {
+      fit_sub$criteria$loo <- as_projpred_loo_nv(
+        loo_is, length(pred_terms), reason = nv_env$reason
+      )
       for (w in warns) {
         warning(w)
       }
@@ -692,11 +703,35 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   fit_sub
 }
 
-# message that the stored LOO is the LOO without validated search
+# message that the stored LOO is the LOO without validated search; the
+# condition has the reason as element 'reason' (see with_nonvalidated_reason())
 message_nonvalidated <- function(reason) {
-  message("The stored LOO does not include the selection of the predictor ",
-          "terms (", reason, ").")
+  cond <- structure(
+    class = c("nonvalidated_message", "message", "condition"),
+    list(message = paste0("The stored LOO does not include the selection of ",
+                          "the predictor terms (", reason, ").\n"),
+         call = NULL, reason = reason)
+  )
+  message(cond)
   invisible(NULL)
+}
+
+# evaluate 'expr' and record the reason of a message_nonvalidated() call in
+# 'env$reason' (the message is still shown)
+with_nonvalidated_reason <- function(expr, env) {
+  withCallingHandlers(
+    expr,
+    nonvalidated_message = function(m) env$reason <- m$reason
+  )
+}
+
+# the LOO without validated search with the projpred header in print()
+# @param reason why the 'loo' criterion is not the validated elpd, or NULL
+as_projpred_loo_nv <- function(x, nterms, reason = NULL) {
+  attr(x, "nterms") <- nterms
+  attr(x, "nonvalidated_reason") <- reason
+  class(x) <- c("projpred_loo_nv", class(x))
+  x
 }
 
 # submodel size and criterion name if 'vsel' has validated cross-validation
@@ -1083,6 +1118,30 @@ print.projpred_loo_ss <- function(x, digits = 1, ...) {
     attr(x, "dims")[1], " draws).\n"
   ))
   NextMethod()
+}
+
+# the projpred header, then the output of print() of the loo package for the
+# LOO without validated search
+#' @export
+print.projpred_loo_nv <- function(x, ...) {
+  reason <- attr(x, "nonvalidated_reason")
+  sel <- paste0(
+    "The elpd does not include the selection of the predictor terms",
+    str_if(!is.null(reason), paste0(" (", reason, ")")), "."
+  )
+  is_psis <- inherits(x, "psis_loo")
+  cat(paste0(
+    "\nLOO-CV of the projpred submodel without validated search ",
+    "(submodel size ", attr(x, "nterms"), ").\n",
+    paste0(strwrap(sel, width = 80), "\n", collapse = ""),
+    "The log likelihood uses the ", attr(x, "dims")[1], " projected draws.\n",
+    "The importance weights are the ", if (is_psis) "PSIS-LOO" else "SIS",
+    " weights of the reference model.\n",
+    str_if(is_psis, "The Pareto k values are from these weights.\n")
+  ))
+  # not NextMethod(): the loo package prints the first class
+  print(structure(x, class = class(x)[-1]), ...)
+  invisible(x)
 }
 
 #' @rdname as_brmsfit
