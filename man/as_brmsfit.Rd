@@ -255,8 +255,11 @@ Each projected draw comes from one draw of the reference model
   \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
   \code{phi} of each draw matches the variance that the lost signal adds
   to the means, as a ratio of sums over the observations of the reference
-  model with the observation weights (for a \code{poisson} reference
-  model with the log link, \eqn{1 / shape = \exp(d^2) - 1}). For
+  model with the observation weights. For a \code{poisson} reference
+  model with the log link, \eqn{1 / shape = \exp(d^2) - 1}. For the
+  beta-binomial families, the weights are multiplied by \eqn{n (n - 1)}
+  with the number of trials \eqn{n}, because \code{phi} changes the
+  variance of the counts by this factor. For
   \code{negbinomial} and the beta-binomial families of the reference
   model, the variance of the reference draw is included.
   \item \code{weibull} (log link only): \code{shape} and a shift of the

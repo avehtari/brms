@@ -227,8 +227,11 @@
 #'   \code{zero_inflated_beta_binomial}, with a message. The \code{shape} or
 #'   \code{phi} of each draw matches the variance that the lost signal adds
 #'   to the means, as a ratio of sums over the observations of the reference
-#'   model with the observation weights (for a \code{poisson} reference
-#'   model with the log link, \eqn{1 / shape = \exp(d^2) - 1}). For
+#'   model with the observation weights. For a \code{poisson} reference
+#'   model with the log link, \eqn{1 / shape = \exp(d^2) - 1}. For the
+#'   beta-binomial families, the weights are multiplied by \eqn{n (n - 1)}
+#'   with the number of trials \eqn{n}, because \code{phi} changes the
+#'   variance of the counts by this factor. For
 #'   \code{negbinomial} and the beta-binomial families of the reference
 #'   model, the variance of the reference draw is included.
 #'   \item \code{weibull} (log link only): \code{shape} and a shift of the
@@ -1436,7 +1439,8 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     if (!is.null(disp_nm)) {
       disp[s] <- lost_signal_disp(
         fam_sub$family, mu_nodes = mu_nodes, w = gh$w,
-        disp_ref = disp_ref[s], wobs = wobs, d = d, log_link = link == "log"
+        disp_ref = disp_ref[s], wobs = wobs, d = d, log_link = link == "log",
+        trials = trials
       )
     }
   }
@@ -1726,14 +1730,15 @@ weibull_lost_kl <- function(k_ref, d, gh) {
 # overdispersion parameter of one draw of the submodel: 'shape' of
 # negbinomial or 'phi' of the beta-binomial families that matches the
 # variance V of the means at the Gauss-Hermite nodes (the variance that the
-# lost signal adds), as a ratio of sums over the observations with the
-# observation weights
+# lost signal adds), as a ratio of sums over the observations
 # For negbinomial, 1 / shape = 1 / shape_ref + (1 + 1 / shape_ref) * r with
 # r = sum(V) / sum(pbar^2) (exactly exp(d^2) - 1 for the log link; for
 # other links an approximation, because the submodel mean is not exactly
 # pbar). For the beta-binomial families, rho = 1 / (1 + phi) is
-# rho_ref + (1 - rho_ref) * r with r = sum(V) / sum(pbar * (1 - pbar))
-# (the trials are not in the weights).
+# rho_ref + (1 - rho_ref) * r with r = sum(V) / sum(pbar * (1 - pbar)).
+# The sums have the observation weights; for the beta-binomial families
+# also n * (n - 1) with the trials n, because 'phi' changes the variance of
+# the counts by this factor (observations with one trial have no weight).
 # @param family_sub the family name of the submodel
 # @param mu_nodes list of the means at the Gauss-Hermite nodes (inside the
 #   support of the family)
@@ -1743,8 +1748,9 @@ weibull_lost_kl <- function(k_ref, d, gh) {
 # @param wobs the observation weights
 # @param d the SD of the lost signal
 # @param log_link does the family have the log link?
+# @param trials the numbers of trials (beta-binomial families only)
 lost_signal_disp <- function(family_sub, mu_nodes, w, disp_ref, wobs, d,
-                             log_link) {
+                             log_link, trials = NULL) {
   eps <- 1e-12
   pbar <- Reduce(`+`, Map(`*`, w, mu_nodes))
   vbar <- pmax(Reduce(`+`, Map(function(wj, m) wj * m^2, w, mu_nodes)) -
@@ -1759,7 +1765,11 @@ lost_signal_disp <- function(family_sub, mu_nodes, w, disp_ref, wobs, d,
     return(1 / max(inv_ref + (1 + inv_ref) * r, 1e-10))
   }
   rho_ref <- if (is.null(disp_ref)) 0 else 1 / (1 + disp_ref)
-  r <- sum(wobs * vbar) / sum(wobs * pmax(pbar * (1 - pbar), eps))
+  wt <- wobs
+  if (!is.null(trials) && any(trials > 1)) {
+    wt <- wobs * trials * (trials - 1)
+  }
+  r <- sum(wt * vbar) / sum(wt * pmax(pbar * (1 - pbar), eps))
   rho <- min(max(rho_ref + (1 - rho_ref) * r, 1e-10), 1 - 1e-10)
   1 / rho - 1
 }
