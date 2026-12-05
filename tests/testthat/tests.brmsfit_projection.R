@@ -1390,6 +1390,26 @@ test_that("the lost-signal dispersion and weibull fits are correct", {
                             wobs = w3, d = 0.3, log_link = FALSE),
     1 / rho - 1
   )
+  # unequal trials: the weights also have n * (n - 1), so the observation
+  # with one trial has no weight
+  tr3 <- c(1, 5, 30)
+  wt3 <- w3 * tr3 * (tr3 - 1)
+  r <- sum(wt3 * 0.05^2) / sum(wt3 * pr * (1 - pr))
+  rho <- 1 / 21 + (1 - 1 / 21) * r
+  expect_equal(
+    brms:::lost_signal_disp("beta_binomial", nodes_bb, gh$w, disp_ref = 20,
+                            wobs = w3, d = 0.3, log_link = FALSE,
+                            trials = tr3),
+    1 / rho - 1
+  )
+  # one trial for all observations: the observation weights alone
+  expect_equal(
+    brms:::lost_signal_disp("beta_binomial", nodes_bb, gh$w, disp_ref = 20,
+                            wobs = w3, d = 0.3, log_link = FALSE,
+                            trials = rep(1, 3)),
+    brms:::lost_signal_disp("beta_binomial", nodes_bb, gh$w, disp_ref = 20,
+                            wobs = w3, d = 0.3, log_link = FALSE)
+  )
   # the derivatives of the inverse links
   x <- c(-3, -0.5, 0.4, 2.5)
   for (link in c("identity", "log", "sqrt", "logit", "probit",
