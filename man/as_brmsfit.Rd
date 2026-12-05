@@ -85,7 +85,9 @@ Each projected draw comes from one draw of the reference model
   search: a LOO of the submodel, computed with the importance ratios of
   the reference model. It does not include the selection of the predictor
   terms. If \code{x} has no validated elpd (see below), this LOO is the
-  \code{"loo"} criterion.
+  \code{"loo"} criterion. \code{print()} of this LOO starts with a header.
+  The header says that the elpd does not include the selection of the
+  predictor terms, and gives the reason if it is known.
 
   \code{\link[projpred:cv_varsel]{cv_varsel}} with
   \code{validate_search = TRUE} computes an elpd that includes the
