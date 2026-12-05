@@ -89,8 +89,8 @@ sub_rows <- function(p, keep) {
 }
 
 # class of the LOO without validated search of a submodel
-NV_LOO_CLASS <- c("projpred_loo_nv", "psis_loo", "importance_sampling_loo",
-                  "loo")
+FIXED_TERMS_LOO_CLASS <- c("projpred_loo_fixed_terms", "psis_loo",
+                           "importance_sampling_loo", "loo")
 
 # The tests compare with these elements of projpred objects (projpred
 # 3.0.0): 'summaries$sub[[k + 1]]$lppd', its response-scale version
@@ -237,7 +237,7 @@ test_that("the stored LOO of a projection uses the reference ratios", {
                            ndraws = 100, seed = 6)
   fit_prj <- SW(as_brmsfit(prj))
   lo <- loo(fit_prj)
-  expect_s3_class(lo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(lo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   expect_identical(lo, fit_prj$criteria$loo)
   # independent computation with loo::E_loo() and the reference draws
   ll_sub <- log_lik(fit_prj)
@@ -289,7 +289,7 @@ test_that("as_brmsfit() gives all chains the same number of draws", {
     pr_sis, fixed = TRUE
   )))
   expect_false(any(grepl("Pareto k values are from", pr_sis, fixed = TRUE)))
-  expect_false(any(grepl("projpred_loo_nv", pr_sis, fixed = TRUE)))
+  expect_false(any(grepl("projpred_loo_fixed_terms", pr_sis, fixed = TRUE)))
   expect_error(SW(loo_epred(fit_prj)), "Use more projected draws")
 })
 
@@ -354,10 +354,10 @@ test_that("as_brmsfit() of a vsel stores the validated LOO", {
   # loo(validated = FALSE) gives the LOO of the projection, with the
   # importance-sampling object of the 'loo' criterion
   lo_nv <- SW(loo(fit_prj, validated = FALSE))
-  expect_s3_class(lo_nv, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(lo_nv, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   expect_identical(lo_nv$psis_object, lo$psis_object)
   # the stored copy has no importance-sampling object
-  expect_s3_class(fit_prj$projpred$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_prj$projpred$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   expect_null(fit_prj$projpred$loo$psis_object)
   prj <- projpred::project(vs_val, nterms = 2, ndraws = 100)
   expect_equal(lo_nv$pointwise, SW(as_brmsfit(prj))$criteria$loo$pointwise)
@@ -475,7 +475,7 @@ test_that("as_brmsfit() of a vsel says when the LOO is not validated", {
                                   nterms_max = 2, seed = 5, verbose = FALSE))
   expect_message(fit_nv <- SW(as_brmsfit(vs_nv, nterms = 2, ndraws = 100)),
                  "no validated search results")
-  expect_s3_class(fit_nv$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_nv$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   # it is the LOO of the projection
   prj <- projpred::project(vs_nv, nterms = 2, ndraws = 100)
   fit_prj <- SW(as_brmsfit(prj))
@@ -485,7 +485,7 @@ test_that("as_brmsfit() of a vsel says when the LOO is not validated", {
                                verbose = FALSE))
   expect_message(fit_vs <- SW(as_brmsfit(vs_vs, nterms = 2, ndraws = 100)),
                  "varsel\\(\\) results")
-  expect_s3_class(fit_vs$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_vs$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
 
   terms_other <- setdiff(c("x1", "x2", "x3", "f"),
                          vs_val$predictor_ranking[1])[1:2]
@@ -494,7 +494,7 @@ test_that("as_brmsfit() of a vsel says when the LOO is not validated", {
                                ndraws = 100)),
     "not the first terms of the predictor ranking"
   )
-  expect_s3_class(fit_other$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_other$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
 
   # print() gives the projpred header with the reason, then the loo output
   pr_nv <- capture.output(print(loo(fit_nv)))
@@ -519,7 +519,7 @@ test_that("as_brmsfit() of a vsel says when the LOO is not validated", {
   i_loo <- grep("Computed from 100", pr_nv, fixed = TRUE)
   expect_length(i_loo, 1)
   expect_lt(i_head, i_loo)
-  expect_false(any(grepl("projpred_loo_nv", pr_nv, fixed = TRUE)))
+  expect_false(any(grepl("projpred_loo_fixed_terms", pr_nv, fixed = TRUE)))
   pr_other <- paste(capture.output(print(fit_other$criteria$loo)),
                     collapse = " ")
   expect_true(grepl("not the first terms of the predictor ranking",
@@ -623,7 +623,7 @@ test_that("as_brmsfit() of a subsampled vsel stores 'loo_subsample'", {
   # criterion; loo() gives the LOO without validated search with a message
   expect_null(fit_ss$criteria[["loo"]])
   lo_nv <- fit_ss$projpred$loo
-  expect_s3_class(lo_nv, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(lo_nv, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   msg_nv <- paste0("does not include the selection .* stored ",
                    "'loo_subsample' criterion; loo_subsample\\(\\) returns it")
   # (SW(): the Pareto k warnings of this LOO with 100 draws)
@@ -732,7 +732,7 @@ test_that("as_brmsfit() of a K-fold vsel stores 'kfold'", {
   expect_s3_class(kf, c("projpred_loo", "kfold", "loo"), exact = TRUE)
   # as a brmsfit after add_criterion(fit, "kfold")
   expect_null(fit_kf$criteria[["loo"]])
-  expect_s3_class(fit_kf$projpred$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_kf$projpred$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   expect_message(SW(loo(fit_kf)),
                  "stored 'kfold' criterion; kfold\\(\\) returns")
   # loo(validated = FALSE): the same LOO without a message; K-fold CV has no
@@ -913,7 +913,7 @@ test_that("as_brmsfit() converts latent projections of projpred's families", {
   pl_nd <- projpred::proj_linpred(prj, newdata = nd, transform = TRUE)
   expect_equal(unname(posterior_epred(fit_prj, newdata = nd)),
                sub_rows(pl_nd$pred, keep))
-  expect_s3_class(fit_prj$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_prj$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
 
   # Bernoulli: projpred sets 'dis' to 1.6 for the logit link; it is not a
   # parameter of the brms submodel
@@ -1939,14 +1939,14 @@ test_that("as_brmsfit() of a latent K-fold vsel stores the validated elpd", {
       "no response-scale log likelihood"
     )
     expect_null(fit_vnb$criteria$kfold)
-    expect_s3_class(fit_vnb$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+    expect_s3_class(fit_vnb$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   } else {
     fit_vnb <- SW(SM(as_brmsfit(vs_nb, nterms = 1, ndraws = 100)))
     expect_equal(unname(fit_vnb$criteria$kfold$pointwise[, "elpd_kfold"]),
                  lppd_nb)
     # as after add_criterion(fit, "kfold"): no 'loo' criterion
     expect_null(fit_vnb$criteria[["loo"]])
-    expect_s3_class(fit_vnb$projpred$loo, NV_LOO_CLASS, exact = TRUE)
+    expect_s3_class(fit_vnb$projpred$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   }
 })
 
@@ -1972,7 +1972,7 @@ test_that("as_brmsfit() of a vsel can use the other projection approach", {
           "uses the traditional"),
     msgs, fixed = TRUE
   )))
-  expect_s3_class(fit_trad$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_trad$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   # the print gives the reason
   pr_trad <- paste(capture.output(print(fit_trad$criteria$loo)),
                    collapse = " ")
@@ -2078,7 +2078,7 @@ test_that("as_brmsfit() converts traditional projections of negbinomial()", {
     unname(log_lik(fit_prj)),
     sub_rows(projpred::proj_linpred(prj, integrated = FALSE)$lpd, keep)
   )
-  expect_s3_class(fit_prj$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_prj$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
 
   # sqrt link: the submodel has the link of the reference model
   fit_sq <- ref_fit_draws(cnt ~ x1 + x2, dat, negbinomial(link = "sqrt"),
@@ -2146,7 +2146,7 @@ test_that("as_brmsfit() supports cens() with the latent projection", {
   )
   expect_equal(unname(log_lik(fit_prj)), ll)
   expect_lpd_oscale(fit_prj, prj)
-  expect_s3_class(fit_prj$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_prj$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
 
   # weibull with right censoring
   fit_wc <- ref_fit_draws(ypos | cens(cc) ~ x1 + x2, dat, weibull(),
@@ -2192,7 +2192,7 @@ test_that("as_brmsfit() handles left and interval censoring", {
   ll[cc2 == -1] <- plnorm(y, mu, sigma, log.p = TRUE)[cc2 == -1]
   ll[cc2 == 2] <- log(plnorm(yup, mu, sigma) - plnorm(y, mu, sigma))[cc2 == 2]
   expect_equal(unname(log_lik(fit_prj)), ll)
-  expect_s3_class(fit_prj$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_prj$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
 
   # the validated elpd only if projpred's response-scale log likelihood
   # uses the censoring (attribute 'cens_var') and no interval censoring
@@ -2244,7 +2244,7 @@ test_that("as_brmsfit() supports trunc() with the latent projection", {
     pnorm(0, mu, sigma, lower.tail = FALSE, log.p = TRUE)
   expect_equal(unname(log_lik(fit_prj)), ll)
   expect_lpd_oscale(fit_prj, prj)
-  expect_s3_class(fit_prj$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_prj$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   expect_true(all(posterior_predict(fit_prj) >= 0))
   # the mean of the normal distribution truncated at 0
   expect_equal(unname(posterior_epred(fit_prj)),
@@ -2300,7 +2300,7 @@ test_that("the validated elpd of a trunc() model needs 'trunc_bounds'", {
         fit_v <- SW(as_brmsfit(vs, nterms = 1, ndraws = 100)), msg_trunc
       )
       expect_null(fit_v$criteria$kfold)
-      expect_s3_class(fit_v$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+      expect_s3_class(fit_v$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
     }
   }
   vs_fake <- function(fit, ll_fun) {
@@ -2495,7 +2495,7 @@ test_that(paste(
     "those of the reference model"
   )
   expect_true(is.brmsfit_projection(fit_pt))
-  expect_s3_class(fit_pt$criteria$loo, NV_LOO_CLASS, exact = TRUE)
+  expect_s3_class(fit_pt$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
   expect_message(fit_noloo <- as_brmsfit(vs_full, nterms = 2, loo = FALSE),
                  msg_ref)
   expect_null(fit_noloo$criteria$loo)
