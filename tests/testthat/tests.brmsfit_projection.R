@@ -1101,8 +1101,8 @@ test_that("as_brmsfit() converts a cumulative submodel without predictors", {
   expect_equal(unname(log_lik(fit_prj)), sub_rows(pl$lpd, keep))
 })
 
-# projpred versions with the lost signal of the latent projection
-projpred_has_lost <- exists("latent_lost_sd", envir = asNamespace("projpred"))
+# projpred with the lost signal of the latent projection
+projpred_has_lost <- "latent_lost" %in% names(formals(projpred::extend_family))
 
 # latent projection with the lost signal ("draws"); the other latent tests
 # of this file use "none" (see the top of the file)
@@ -1650,8 +1650,8 @@ test_that("as_brmsfit() holds the lost signal of families with trials", {
   }
 })
 
-# projpred versions without mo() terms give an error for them
-projpred_has_mo <- exists("mo_effects", envir = asNamespace("projpred"))
+# projpred without mo() terms gives an error for them
+projpred_has_mo <- "mo_effects" %in% getNamespaceExports("projpred")
 
 # Reference model fit without Stan for formulas with mo() terms: the draws of
 # each 'simo' parameter are on the simplex, the other draws are normal with

@@ -176,10 +176,10 @@ Each projected draw comes from one draw of the reference model
   \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
   \code{poisson}, \code{negbinomial}, \code{categorical} and
   \code{cumulative}, with the traditional or augmented-data projection.
-  For \code{negbinomial}, the traditional projection needs a
-  \pkg{projpred} version after 3.0.0. The \code{shape} of the submodel
-  is the projected shape (element \code{dis} of the projection), also if
-  the reference model has a fixed \code{shape}.
+  For \code{negbinomial} with the traditional projection, the
+  \code{shape} of the submodel is the projected shape (element
+  \code{dis} of the projection), also if the reference model has a fixed
+  \code{shape}.
   \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
   \code{poisson}, \code{cumulative}, \code{negbinomial}, \code{weibull},
   \code{lognormal}, \code{beta_binomial}, \code{zero_inflated_binomial}
@@ -194,10 +194,10 @@ Each projected draw comes from one draw of the reference model
   term, \code{bsp} is \eqn{\sum_k \beta_k / D} and \code{simo} is
   \eqn{\beta / \sum_k \beta_k}. If all coefficients are 0, \code{simo}
   is \eqn{1 / D}. If projpred projects without the monotonicity
-  constraint (\code{options(projpred.mo_monotone = FALSE)}, or by default
-  for reference models with smooth terms in projpred versions that do
-  this), \code{simo} can be outside the simplex; the predictions are
-  still those of the projection. projpred ignores the argument \code{id} of \code{mo}, so
+  constraint (for example with
+  \code{options(projpred.mo_monotone = FALSE)}), \code{simo} can be
+  outside the simplex; the predictions are still those of the
+  projection. projpred ignores the argument \code{id} of \code{mo}, so
   \code{as_brmsfit} stops with an error for submodels with \code{mo}
   terms that have the same \code{id}.
   }
@@ -226,12 +226,11 @@ Each projected draw comes from one draw of the reference model
   reference draw minus the projected intercept.
   }
 
-  \pkg{projpred} versions with the argument \code{latent_lost} of
-  \code{\link[projpred:extend_family]{extend_family}} integrate the
-  response-scale results of a submodel over the signal of the reference
-  model that the submodel does not predict (the lost signal), as Gaussian
-  noise on the latent scale with the SD \eqn{d} of each projected draw
-  (element \code{lost_sd} of the projection). \code{as_brmsfit} then
+  If the projection has the element \code{lost_sd}, \pkg{projpred}
+  integrates the response-scale results of a submodel over the signal of
+  the reference model that the submodel does not predict (the lost
+  signal), as Gaussian noise on the latent scale with the SD \eqn{d} of
+  each projected draw (element \code{lost_sd}). \code{as_brmsfit} then
   changes the submodel so that its predictive distribution approximates
   the integrated one:
   \itemize{
