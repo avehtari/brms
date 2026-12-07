@@ -154,11 +154,12 @@
 #'   \code{shape}.
 #'   \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
 #'   \code{poisson}, \code{cumulative}, \code{negbinomial}, \code{weibull},
-#'   \code{lognormal}, \code{beta_binomial}, \code{zero_inflated_binomial}
-#'   and \code{zero_inflated_beta_binomial}, with the latent projection.
+#'   \code{lognormal}, \code{cox}, \code{beta_binomial},
+#'   \code{zero_inflated_binomial} and \code{zero_inflated_beta_binomial},
+#'   with the latent projection.
 #'   \item Addition terms \code{trials} and \code{weights}.
-#'   \item Addition terms \code{cens} and \code{trunc}, with the latent
-#'   projection only.
+#'   \item Addition terms \code{cens}, \code{trunc} and \code{bhaz} (without
+#'   argument \code{gr}), with the latent projection only.
 #'   \item Smooth terms \code{s} and \code{t2}.
 #'   \item Monotonic terms \code{mo}, also in interactions, except terms
 #'   with more than one \code{mo} call and the augmented-data projection.
@@ -194,6 +195,9 @@
 #'   \code{cumulative}: the other distributional parameters (for example
 #'   \code{shape}, \code{phi} and \code{zi}) are those of the reference
 #'   draw, or their fixed values.
+#'   \item \code{cox}: the coefficients \code{sbhaz} of the baseline hazard
+#'   are those of the reference draw if the projection has no lost signal,
+#'   with the basis of the reference model.
 #'   \item \code{cumulative}: each threshold is the threshold of the
 #'   reference draw minus the projected intercept.
 #'   }
@@ -236,19 +240,26 @@
 #'   \item \code{weibull} (log link only): \code{shape} and a shift of the
 #'   intercept minimize the KL divergence from the integrated predictive
 #'   distribution (the result does not depend on the observations).
+#'   \item \code{cox} (log link only): \eqn{b}, \eqn{a} and the coefficients
+#'   \code{sbhaz} of the baseline hazard minimize the KL divergence from the
+#'   integrated distributions of the times, summed over the observations of
+#'   the reference model with the observation weights. The KL divergence
+#'   uses 200 intervals between the boundary knots of the baseline hazard,
+#'   the times beyond the upper knot and 5 Gauss-Hermite nodes. Without
+#'   offsets, observations with the same linear predictor form one group;
+#'   with more than 100 distinct linear predictors, the groups are 100
+#'   quantile bins of the linear predictor.
 #'   }
-#'   \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
-#'   reference model; for new data, the predictions use the same values, so
-#'   the means are exact only for the probit and the log-link closed forms.
-#'   For the zero-inflated
-#'   families, \code{phi} leaves out the zero-inflation.
-#'   \code{as_brmsfit} gives a
-#'   message and keeps the submodel without the lost signal for
-#'   \code{weibull} with other links and for \code{binomial} with the log
-#'   link. The stored validated elpd and the in-sample lpd in its
-#'   \code{p_loo} (or \code{p_kfold}) come from \pkg{projpred}. Other
-#'   results, for example \code{log_lik} and the LOO without validated
-#'   search, use the approximation.
+#'   \eqn{a}, \eqn{b}, \code{shape}, \code{phi} and \code{sbhaz} come from the
+#'   data of the reference model; for new data, the predictions use the same
+#'   values, so the means are exact only for the probit and the log-link
+#'   closed forms. For the zero-inflated families, \code{phi} leaves out the
+#'   zero-inflation. \code{as_brmsfit} gives a message and keeps the submodel
+#'   without the lost signal for \code{weibull} and \code{cox} with other
+#'   links and for \code{binomial} with the log link. The stored validated
+#'   elpd and the in-sample lpd in its \code{p_loo} (or \code{p_kfold}) come
+#'   from \pkg{projpred}. Other results, for example \code{log_lik} and the
+#'   LOO without validated search, use the approximation.
 #'
 #'   If \code{latent} of the \code{vsel} method differs from the projection
 #'   approach of the search, \code{as_brmsfit} makes a new reference model
@@ -542,10 +553,15 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   }
   ad_nms <- names(brmsterms(bform)$adforms)
   check_projection_ad(bform, latent)
-  ad_bad <- setdiff(ad_nms, c("trials", "weights", "cens", "trunc"))
+  if (has_bhaz_groups(brmsterms(bform))) {
+    stop2("Baseline hazards that vary between groups (argument 'gr' of ",
+          "addition argument 'bhaz') are not supported.")
+  }
+  ad_bad <- setdiff(ad_nms, c("trials", "weights", "cens", "trunc", "bhaz"))
   if (length(ad_bad)) {
-    stop2("Addition arguments other than 'trials', 'weights', 'cens' and ",
-          "'trunc' are not supported: ", collapse_comma(ad_bad), ".")
+    stop2("Addition arguments other than 'trials', 'weights', 'cens', ",
+          "'trunc' and 'bhaz' are not supported: ", collapse_comma(ad_bad),
+          ".")
   }
   pred_terms <- prj$predictor_terms
   special_regex <- "(^|[^[:alnum:]_.])(te|ti|gp|me|mi|cs)\\("
@@ -593,6 +609,21 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   # the name of the data of the reference model, not 'fit$data'
   attr(fit_sub$data, "data_name") <- get_data_name(fit$data)
   fit_sub <- projection_copy_sm_basis(fit_sub, fit)
+  if (is_cox(family)) {
+    # the submodel uses the baseline hazard basis of the reference model
+    # (brms 2.23.0 stored it with the predictor terms)
+    bs <- fit$basis$bhaz$basis_matrix %||%
+      fit$basis$dpars$mu$bhaz$basis_matrix
+    if (is.null(bs)) {
+      # as in data_bhaz(), the basis of the data of the reference model with
+      # the defaults of its brms version
+      old_opts <- options(.brmsfit_version = fit$version$brms)
+      bs <- bhaz_basis(brmsterms(bform), data = fit$data,
+                       args = family_info(brmsterms(bform), "bhaz")$args)
+      options(old_opts)
+    }
+    fit_sub$basis$bhaz$basis_matrix <- bs
+  }
   draws <- as.matrix(prj, nm_scheme = "brms")[ch$keep, , drop = FALSE]
   draws <- projection_mo_draws(draws, fit_sub)
   colnames(draws) <- rename_projection_b(colnames(draws))
@@ -1184,7 +1215,7 @@ projection_families <- function() {
 # families supported by as_brmsfit.projection() with the latent projection
 projection_families_latent <- function() {
   c("gaussian", "bernoulli", "binomial", "poisson", "cumulative",
-    "negbinomial", "weibull", "lognormal", "beta_binomial",
+    "negbinomial", "weibull", "lognormal", "cox", "beta_binomial",
     "zero_inflated_binomial", "zero_inflated_beta_binomial")
 }
 
@@ -1227,6 +1258,12 @@ projection_latent_draws <- function(draws, fit, family, ref_ids) {
       }
       draws <- cbind(draws, dp_draws)
       colnames(draws)[ncol(draws)] <- dp
+    }
+    if (is_cox(family)) {
+      # the baseline hazard of the reference draw, as in the response-scale
+      # functions of the latent projection
+      sbhaz <- as.matrix(fit, variable = "^sbhaz\\[", regex = TRUE)
+      draws <- cbind(draws, sbhaz[ref_ids, , drop = FALSE])
     }
   } else {
     # P(y <= k) = F(thres_k - eta) with eta = b_Intercept + X b of the
@@ -1285,6 +1322,9 @@ lost_signal_unsupported <- function(family) {
     return(paste0("family '", fam, "': the projected 'sigma' holds it ",
                   "already"))
   }
+  if (fam == "cox" && link != "log") {
+    return(paste0("family 'cox' with link '", link, "'"))
+  }
   if (fam == "weibull" && link != "log") {
     return(paste0("family 'weibull' with link '", link, "'"))
   }
@@ -1337,7 +1377,10 @@ gauss_hermite_normal <- function(n = 10L) {
 # logistic function (a = 0, b = 1 / sqrt(1 + pi * d^2 / 8)). The
 # 'shape' (negbinomial) or 'phi' (beta-binomial families) matches the
 # variance of the integrated means; 'shape' and a shift of the intercept of
-# weibull minimize the KL divergence from the integrated distribution.
+# weibull minimize the KL divergence from the integrated distribution. For
+# cox, (a, b) and the coefficients of the baseline hazard minimize the KL
+# divergence from the integrated distributions of the times (see
+# cox_lost_draws()).
 # @param draws draws of the submodel from projection_latent_draws() with the
 #   distributional parameters of the reference family
 # @param fit_sub the empty submodel fit (with the family of the result)
@@ -1355,7 +1398,7 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
                            "zero_inflated_beta_binomial")
   counts <- fam_ref %in% c("poisson", "negbinomial")
   ordinal <- is_ordinal(fam_sub)
-  if (!(binary || counts || ordinal || fam_ref == "weibull")) {
+  if (!(binary || counts || ordinal || fam_ref %in% c("weibull", "cox"))) {
     stop2("as_brmsfit() has no approximation of the lost signal for ",
           "family '", fam_ref, "'.")
   }
@@ -1413,8 +1456,8 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
   n_failed <- 0L
   for (s in seq_len(ndr)) {
     d <- lost_sd[s]
-    if (!(d > 0) || fam_ref == "weibull") {
-      # (weibull: see below)
+    if (!(d > 0) || fam_ref %in% c("weibull", "cox")) {
+      # (weibull and cox: after this loop)
       next
     }
     e <- eta[s, ]
@@ -1485,6 +1528,16 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
              "predictor of the projection (for the logit link, scaled by ",
              "the probit approximation of the logistic function).")
   }
+  if (fam_ref == "cox") {
+    # the slope of the linear predictor, its shift (the scale of the baseline
+    # hazard) and the coefficients of the baseline hazard
+    cox <- cox_lost_draws(draws, eta = eta, offs = offs, wobs = wobs,
+                          lost_sd = lost_sd,
+                          basis = fit_sub$basis$bhaz$basis_matrix)
+    a <- cox$a
+    b <- cox$b
+    draws[, colnames(cox$sbhaz)] <- cox$sbhaz
+  }
   # coefficients of the linear predictor (not the correlations, the simplex
   # parameters of mo() terms and the thresholds)
   is_coef <- grepl("^(b|bsp|bs|s|sds|sd|r)_", nms) & !nms %in% thres_nms &
@@ -1534,6 +1587,154 @@ projection_lost_draws <- function(draws, fit_sub, family_ref, lost_sd,
     draws[, "shape"] <- k_new
   }
   list(draws = draws, a = a, b = b)
+}
+
+# the lost signal of Cox submodels with the log link: per draw, the slope 'b'
+# of the linear predictor without the offsets, its shift 'a' (with the scale
+# of the baseline hazard) and the coefficients 'sbhaz' of the baseline hazard
+# (see cox_lost_objective())
+# @param draws the draws of the submodel with the 'sbhaz' draws of the
+#   reference draws
+# @param eta the linear predictor of the submodel (draws x observations)
+# @param offs the offsets
+# @param wobs the observation weights
+# @param lost_sd the SD of the lost signal of each row of 'draws'
+# @param basis the M-spline basis of the baseline hazard
+# @return a list with the vectors 'a' and 'b' and the matrix 'sbhaz'
+cox_lost_draws <- function(draws, eta, offs, wobs, lost_sd, basis) {
+  sb_nms <- grep("^sbhaz\\[", colnames(draws), value = TRUE)
+  sbhaz <- draws[, sb_nms, drop = FALSE]
+  ndr <- nrow(draws)
+  a <- rep(0, ndr)
+  b <- rep(1, ndr)
+  grid <- cox_lost_grid(basis, n = 200L)
+  gh <- gauss_hermite_normal(5L)
+  # without offsets, observations with similar linear predictors share one
+  # representative
+  nbin <- if (all(offs == 0)) 100L else 0L
+  n_failed <- 0L
+  for (s in which(lost_sd > 0)) {
+    obj <- cox_lost_objective(
+      sbhaz[s, ], u = eta[s, ] - offs, offs = offs, wobs = wobs,
+      d = lost_sd[s], grid = grid, gh = gh, nbin = nbin
+    )
+    o <- try(optim(obj$start, obj$loss, obj$grad, method = "BFGS",
+                   control = list(reltol = 1e-12, maxit = 500L)),
+             silent = TRUE)
+    if (is_try_error(o) || o$convergence != 0L || !all(is.finite(o$par))) {
+      n_failed <- n_failed + 1L
+      next
+    }
+    # the linear predictor b * (u - mean_u) + offs + log(sum(beta))
+    beta <- exp(o$par[-1])
+    b[s] <- o$par[1]
+    a[s] <- log(sum(beta)) - b[s] * obj$mean_u
+    sbhaz[s, ] <- beta / sum(beta)
+  }
+  if (n_failed > 0L) {
+    warning2("The fit of the lost signal of the latent projection failed ",
+             "for ", n_failed, " draw(s). These draws keep the linear ",
+             "predictor of the projection and the baseline hazard of the ",
+             "reference draw.")
+  }
+  nlist(a, b, sbhaz)
+}
+
+# a grid of 'n' intervals between the boundary knots of the baseline hazard
+# 'basis' (shorter near the lower knot)
+# @return a list with the M-spline and I-spline values 'M' and 'I' at the
+#   midpoints of the intervals and the I-spline values 'I_br' at their limits
+cox_lost_grid <- function(basis, n = 200L) {
+  bounds <- attr(basis, "Boundary.knots")
+  br <- bounds[1] + diff(bounds) * seq(0, 1, length.out = n + 1L)^2
+  t <- (br[-1] + br[-length(br)]) / 2
+  list(
+    M = bhaz_basis_matrix(t, basis = basis),
+    I = bhaz_basis_matrix(t, integrate = TRUE, basis = basis),
+    I_br = bhaz_basis_matrix(br, integrate = TRUE, basis = basis)
+  )
+}
+
+# groups of observations for cox_lost_objective(): one group per distinct
+# linear predictor if there are at most 'nbin' of them, otherwise 'nbin'
+# quantile bins
+cox_lost_groups <- function(eta, nbin) {
+  uniq <- unique(eta)
+  if (length(uniq) <= nbin) {
+    return(match(eta, uniq))
+  }
+  br <- unique(quantile(eta, seq(0, 1, length.out = nbin + 1L)))
+  out <- findInterval(eta, br, rightmost.closed = TRUE, all.inside = TRUE)
+  match(out, unique(out))
+}
+
+# The loss of the lost signal of one draw of a Cox submodel and its gradient.
+# The submodel has the hazard exp(b * (u - mean_u) + offs) * M beta. The loss
+# is the KL divergence (up to a constant) from the mixture over the lost
+# signal (the Cox models with the linear predictors u + offs + d * x at the
+# Gauss-Hermite nodes x and the baseline hazard 'sb') to the submodel, summed
+# over the observations with their weights. The mixture gives the
+# probabilities of the intervals of 'grid' and of the times beyond the upper
+# knot; the submodel density is evaluated at the midpoints.
+# @param sb the coefficients of the baseline hazard of the reference draw
+# @param u the linear predictor without the offsets
+# @param offs the offsets
+# @param wobs the observation weights
+# @param d the SD of the lost signal
+# @param grid see cox_lost_grid()
+# @param gh the Gauss-Hermite nodes and weights (gauss_hermite_normal())
+# @param nbin see cox_lost_groups() (0: each observation is a group)
+# @return a list with the functions 'loss' and 'grad' of c(b, log(beta)),
+#   the start values 'start' (the reference draw) and 'mean_u'
+cox_lost_objective <- function(sb, u, offs, wobs, d, grid, gh, nbin = 0L) {
+  if (nbin > 0L) {
+    grp <- cox_lost_groups(u + offs, nbin)
+  } else {
+    grp <- seq_along(u)
+  }
+  cnt <- as.vector(rowsum(wobs, grp, reorder = FALSE))
+  wmean <- function(x) {
+    as.vector(rowsum(wobs * x, grp, reorder = FALSE)) / cnt
+  }
+  u <- wmean(u)
+  offs <- wmean(offs)
+  eta <- u + offs
+  mean_u <- sum(cnt * u) / sum(cnt)
+  uc <- u - mean_u
+  H_br <- drop(grid$I_br %*% sb)
+  nbr <- length(H_br)
+  I_ub <- grid$I_br[nbr, ]
+  # P: the probabilities of the intervals (intervals x groups); S_ub: the
+  # probabilities beyond the upper knot
+  P <- matrix(0, nbr - 1L, length(eta))
+  S_ub <- numeric(length(eta))
+  for (g in seq_along(gh$x)) {
+    lam <- exp(eta + d * gh$x[g])
+    P <- P + gh$w[g] * (exp(-outer(H_br[-nbr], lam)) -
+                          exp(-outer(H_br[-1], lam)))
+    S_ub <- S_ub + gh$w[g] * exp(-lam * H_br[nbr])
+  }
+  W <- drop(P %*% cnt)
+  mass_u <- sum(colSums(P) * uc * cnt)
+  M <- grid$M
+  I <- grid$I
+  loss <- function(par) {
+    nu <- cnt * exp(par[1] * uc + offs)
+    beta <- exp(par[-1])
+    -par[1] * mass_u - sum(W * log(drop(M %*% beta))) +
+      sum(drop(I %*% beta) * drop(P %*% nu)) + sum(I_ub * beta) * sum(S_ub * nu)
+  }
+  grad <- function(par) {
+    nu <- cnt * exp(par[1] * uc + offs)
+    beta <- exp(par[-1])
+    g_b <- -mass_u + sum(drop(I %*% beta) * drop(P %*% (nu * uc))) +
+      sum(I_ub * beta) * sum(S_ub * nu * uc)
+    g_beta <- -drop(crossprod(M, W / drop(M %*% beta))) +
+      drop(crossprod(I, drop(P %*% nu))) + I_ub * sum(S_ub * nu)
+    c(g_b, g_beta * beta)
+  }
+  start <- c(1, log(pmax(sb, 1e-8)) + mean_u)
+  nlist(loss, grad, start, mean_u)
 }
 
 # (a, b) of one draw that minimize the KL divergence from the Gauss-Hermite
@@ -1965,6 +2166,10 @@ projection_par_names <- function(fit) {
   aux <- NULL
   if (!is_categorical(family) && !is_ordinal(family)) {
     aux <- setdiff(valid_dpars(family), "mu")
+  }
+  if (is_cox(family)) {
+    # the coefficients of the basis of the baseline hazard
+    c(aux) <- paste0("sbhaz[", seq_len(sdata$Kbhaz), "]")
   }
   c(out, aux)
 }
