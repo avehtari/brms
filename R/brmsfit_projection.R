@@ -246,9 +246,10 @@
 #'   \code{as_brmsfit} gives a
 #'   message and keeps the submodel without the lost signal for
 #'   \code{weibull} with other links and for \code{binomial} with the log
-#'   link. The stored validated elpd is the elpd of \pkg{projpred}; the LOO
-#'   without validated search, and the in-sample lpd in \code{p_loo} of the
-#'   validated LOO, use the approximation.
+#'   link. The stored validated elpd and the in-sample lpd in its
+#'   \code{p_loo} (or \code{p_kfold}) come from \pkg{projpred}. Other
+#'   results, for example \code{log_lik} and the LOO without validated
+#'   search, use the approximation.
 #'
 #'   If \code{latent} of the \code{vsel} method differs from the projection
 #'   approach of the search, \code{as_brmsfit} makes a new reference model
@@ -568,8 +569,12 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   # the lost signal of the latent projection (see projection_lost_draws())
   lost_sd <- rep(0, length(ch$keep))
   family_sub <- family
+  # does projpred integrate over a lost signal? (also if the submodel does
+  # not hold it)
+  has_lost <- FALSE
   if (latent) {
     lost_sd <- projection_lost_sd(prj, ch$keep)
+    has_lost <- any(lost_sd > 0)
     lost_bad <- lost_signal_unsupported(family)
     if (any(lost_sd > 0) && !is.null(lost_bad)) {
       message("The submodel does not include the signal of the reference ",
@@ -664,8 +669,13 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
     )
     loo_validated <- FALSE
     if (!is.null(val)) {
+      # the in-sample lpd of projpred for 'p_loo' if the projection has a
+      # lost signal
+      lpd_prj <- if (has_lost) projection_lpd_projpred(prj, ch$keep)
       loo_val <- with_no_validated_search_reason(
-        projection_loo_validated(fit_sub, fit, vsel, val, loo_is), reason_env
+        projection_loo_validated(fit_sub, fit, vsel, val, loo_is,
+                                 lpd_all = lpd_prj),
+        reason_env
       )
       if (!is.null(loo_val)) {
         fit_sub$criteria[[val$criterion]] <- loo_val
@@ -896,7 +906,10 @@ overfit_no_validated_search_elpd <- function(vsel, loo_is, nterms, idx,
 # @param val output of validated_info()
 # @param loo_is the LOO object without validated search; its importance
 #   sampling object is kept for loo_predict() and the LOO-PIT
-projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
+# @param lpd_all in-sample pointwise lpd of all observations for 'p_loo', or
+#   NULL for the lpd from 'log_lik(fit_sub)'
+projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is,
+                                     lpd_all = NULL) {
   nterms <- val$nterms
   idx <- val$idx
   n <- nobs(fit_sub)
@@ -920,7 +933,8 @@ projection_loo_validated <- function(fit_sub, fit_ref, vsel, val, loo_is) {
   }
   elpd <- elpd_all[idx]
   ll <- log_lik(fit_sub)
-  lpd <- apply(ll, 2, log_mean_exp)[idx]
+  lpd_all <- lpd_all %||% apply(ll, 2, log_mean_exp)
+  lpd <- lpd_all[idx]
   if (val$criterion == "kfold") {
     return(projection_kfold_validated(elpd, lpd, vsel, fit_ref, loo_is, nterms,
                                       ndraws_prj = nrow(ll)))
@@ -1246,6 +1260,20 @@ projection_lost_sd <- function(prj, keep) {
   }
   out <- as.numeric(out[keep])
   out[!is.finite(out) | out < 0] <- 0
+  out
+}
+
+# in-sample pointwise lpd of the projected draws 'keep' on the response scale
+# as projpred computes it, with the integral over the lost signal
+# @return the lpd values, or NULL (with a message) if some are not finite
+projection_lpd_projpred <- function(prj, keep) {
+  ll <- projpred::proj_linpred(prj, transform = TRUE)$lpd
+  out <- apply(ll[keep, , drop = FALSE], 2, log_mean_exp)
+  if (!all(is.finite(out))) {
+    message("Projpred gives no finite in-sample lpd for some observations, ",
+            "so 'p_loo' uses the log likelihood of the submodel.")
+    return(NULL)
+  }
   out
 }
 
