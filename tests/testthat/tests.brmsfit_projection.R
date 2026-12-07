@@ -2218,6 +2218,173 @@ test_that("as_brmsfit() supports cens() with the latent projection", {
   expect_lpd_oscale(fit_prj, prj)
 })
 
+# Cox reference model fit without Stan: normal draws of the coefficients
+# around 'cf' (SD 0.1) and simplex draws of the coefficients 'sbhaz' of the
+# baseline hazard (one simplex per group of 'bhaz(gr = )')
+ref_fit_cox <- function(formula, data, family = cox(), cf, groups = NULL,
+                        ndraws = 400, nchains = 2, seed = 1) {
+  set.seed(seed)
+  fit <- SW(brm(formula, data = data, family = family, empty = TRUE))
+  K <- standata(fit)$Kbhaz
+  draws <- vapply(cf, function(m) rnorm(ndraws, m, 0.1), numeric(ndraws))
+  sb_nms <- paste0("sbhaz[", seq_len(K), "]")
+  if (!is.null(groups)) {
+    sb_nms <- paste0("sbhaz[", rep(groups, each = K), ",",
+                     rep(seq_len(K), length(groups)), "]")
+  }
+  for (g in seq_len(max(1, length(groups)))) {
+    sb <- matrix(exp(rnorm(ndraws * K, 0, 0.3)), ndraws)
+    draws <- cbind(draws, sb / rowSums(sb))
+  }
+  colnames(draws) <- c(names(cf), sb_nms)
+  fit$fit <- brms:::stanfit_from_draws(
+    draws, chain = rep(seq_len(nchains), each = ndraws / nchains),
+    model_name = "reference"
+  )
+  fit
+}
+
+# log likelihood of a Cox model with right censoring 'cc' from the linear
+# predictor 'eta' and the 'sbhaz' draws (draws x observations)
+cox_ll_base <- function(fit, eta, sbhaz) {
+  bs <- fit$basis$bhaz$basis_matrix
+  h <- tcrossprod(sbhaz, brms:::bhaz_basis_matrix(dat$ypos, basis = bs))
+  H <- tcrossprod(sbhaz, brms:::bhaz_basis_matrix(dat$ypos, integrate = TRUE,
+                                                   basis = bs))
+  cens <- matrix(dat$cc == 1, nrow(eta), n, byrow = TRUE)
+  ifelse(cens, -exp(eta) * H, log(h) + eta - exp(eta) * H)
+}
+
+test_that("as_brmsfit() converts latent projections of cox models", {
+  fit_cx <- ref_fit_cox(ypos | cens(cc) ~ x1 + x2, dat,
+                        cf = c(b_Intercept = -1, b_x1 = 0.5, b_x2 = 0))
+  prj <- project_latent(fit_cx, "x1", seed = 34)
+  fit_prj <- SW(as_brmsfit(prj))
+  ids_ref <- fit_prj$projpred$draw_ids_ref
+  # the baseline hazard of the reference draws, with the reference basis
+  sbhaz <- unname(as.matrix(fit_prj, variable = "^sbhaz\\[", regex = TRUE))
+  sbhaz_ref <- as.matrix(fit_cx, variable = "^sbhaz\\[", regex = TRUE)
+  expect_equal(as.vector(sbhaz), as.vector(sbhaz_ref[ids_ref, ]))
+  eta <- unname(posterior_linpred(fit_prj))
+  expect_equal(unname(log_lik(fit_prj)), cox_ll_base(fit_cx, eta, sbhaz))
+  expect_lpd_oscale(fit_prj, prj)
+  expect_s3_class(fit_prj$criteria$loo, FIXED_TERMS_LOO_CLASS, exact = TRUE)
+
+  # the submodel uses the stored basis of the reference model, here with
+  # other boundary knots than the basis of the data
+  fit_kn <- fit_cx
+  fit_kn$basis$bhaz$basis_matrix <- splines2::mSpline(
+    dat$ypos, df = 5, intercept = TRUE,
+    Boundary.knots = c(0, 2 * max(dat$ypos))
+  )
+  prj <- project_latent(fit_kn, "x1", seed = 34)
+  fit_prj <- SW(as_brmsfit(prj, loo = FALSE))
+  expect_equal(fit_prj$basis$bhaz$basis_matrix,
+               fit_kn$basis$bhaz$basis_matrix)
+  eta <- unname(posterior_linpred(fit_prj))
+  expect_equal(unname(log_lik(fit_prj)), cox_ll_base(fit_kn, eta, sbhaz))
+  # brms 2.23.0 stored the basis with the predictor terms
+  fit_old <- fit_kn
+  fit_old$basis$dpars$mu$bhaz <- fit_old$basis$bhaz
+  fit_old$basis$bhaz <- NULL
+  prj <- project_latent(fit_old, "x1", seed = 34)
+  fit_prj <- SW(as_brmsfit(prj, loo = FALSE))
+  expect_equal(fit_prj$basis$bhaz$basis_matrix,
+               fit_kn$basis$bhaz$basis_matrix)
+  # without a stored basis, the basis of the data of the reference model
+  fit_old$basis$dpars$mu$bhaz <- NULL
+  prj <- project_latent(fit_old, "x1", seed = 34)
+  fit_prj <- SW(as_brmsfit(prj, loo = FALSE))
+  expect_equal(fit_prj$basis$bhaz$basis_matrix,
+               fit_cx$basis$bhaz$basis_matrix)
+
+  # baseline hazards that vary between groups are not supported
+  fit_gr <- ref_fit_cox(ypos | cens(cc) + bhaz(gr = f) ~ x1 + x2, dat,
+                        cf = c(b_Intercept = -1, b_x1 = 0.5, b_x2 = 0),
+                        groups = c("a", "b", "c"))
+  prj <- project_latent(fit_gr, "x1", seed = 35)
+  expect_error(SW(as_brmsfit(prj)), "vary between groups")
+})
+
+test_that("as_brmsfit() holds the lost signal of cox models", {
+  skip_if_not(projpred_has_lost)
+  fit_cx <- ref_fit_cox(ypos | cens(cc) ~ x1 + x2, dat,
+                        cf = c(b_Intercept = -1, b_x1 = 0.5, b_x2 = 0.5))
+  prj <- project_lost(fit_cx, "x1", seed = 36)
+  fit_prj <- SW(SM(as_brmsfit(prj, loo = FALSE)))
+  keep <- fit_prj$projpred$draw_ids_prj
+  # the lost signal shrinks the coefficients
+  b_ratio <- as.vector(as.matrix(fit_prj, variable = "b_x1")) /
+    as.matrix(prj, nm_scheme = "brms")[keep, "b_x1"]
+  expect_true(all(b_ratio < 1))
+  sbhaz <- as.matrix(fit_prj, variable = "^sbhaz\\[", regex = TRUE)
+  expect_equal(unname(rowSums(sbhaz)), rep(1, nrow(sbhaz)))
+  # (the draws of this test do not fit the data; summed over 40
+  # observations)
+  expect_lpd_lost(fit_prj, prj, tol = 2)
+  # no approximation for the identity link: the old draws, with a message
+  fit_ci <- ref_fit_cox(ypos | cens(cc) ~ x1 + x2, dat, cox("identity"),
+                        cf = c(b_Intercept = 3, b_x1 = 0.5, b_x2 = 0.5))
+  prj <- project_lost(fit_ci, "x1", seed = 37)
+  expect_message(fit_prj <- SW(as_brmsfit(prj, loo = FALSE)),
+                 "family 'cox' with link 'identity'")
+  expect_null(fit_prj$projpred$lost_signal)
+})
+
+test_that("the KL fit of the lost signal of cox models is correct", {
+  fit_cx <- ref_fit_cox(ypos | cens(cc) ~ x1 + x2, dat,
+                        cf = c(b_Intercept = -1, b_x1 = 0.5, b_x2 = 0.5))
+  grid <- brms:::cox_lost_grid(fit_cx$basis$bhaz$basis_matrix)
+  gh <- brms:::gauss_hermite_normal(5L)
+  sb <- as.vector(as.matrix(fit_cx, variable = "^sbhaz\\[", regex = TRUE)[1, ])
+  u <- -1 + 0.5 * dat$x1
+  obj_of <- function(u, offs = rep(0, length(u)), wobs = rep(1, length(u)),
+                     d = 0.5, nbin = 0L) {
+    brms:::cox_lost_objective(sb, u = u, offs = offs, wobs = wobs, d = d,
+                              grid = grid, gh = gh, nbin = nbin)
+  }
+  fit_of <- function(obj) {
+    o <- optim(obj$start, obj$loss, obj$grad, method = "BFGS",
+               control = list(reltol = 1e-12, maxit = 500L))
+    expect_equal(o$convergence, 0L)
+    o$par
+  }
+  # the gradient, with offsets and with groups
+  num_grad <- function(f, x, h = 1e-6) {
+    vapply(seq_along(x), function(j) {
+      e <- replace(numeric(length(x)), j, h)
+      (f(x + e) - f(x - e)) / (2 * h)
+    }, numeric(1))
+  }
+  par <- c(0.9, log(sb) + 0.3)
+  for (obj in list(obj_of(u, offs = 0.3 * dat$x2), obj_of(u, nbin = 10L))) {
+    expect_equal(unname(obj$grad(par)), num_grad(obj$loss, par),
+                 tolerance = 1e-5)
+  }
+  # without a lost signal, the optimum is the reference draw itself (up to
+  # the error of the grid)
+  obj0 <- obj_of(u, d = 1e-4)
+  par0 <- fit_of(obj0)
+  expect_equal(par0[1], 1, tolerance = 1e-3)
+  beta0 <- exp(par0[-1])
+  expect_equal(beta0 / sum(beta0), sb, tolerance = 1e-2)
+  expect_equal(log(sum(beta0)) - par0[1] * obj0$mean_u, 0, tolerance = 1e-2)
+  # the lost signal shrinks the slope
+  expect_lt(fit_of(obj_of(u))[1], 1)
+  # integer weights give the loss of the duplicated observations
+  wi <- rep(1:2, length.out = n)
+  expect_equal(obj_of(u, wobs = wi)$loss(par), obj_of(rep(u, wi))$loss(par))
+  # few distinct linear predictors: one group each, so the loss is that of
+  # all observations; a constant linear predictor gives one group
+  uf <- rep(c(-1, -0.5, 0.2), length.out = 300)
+  expect_equal(brms:::cox_lost_groups(uf, 100L), rep(1:3, length.out = 300))
+  expect_equal(obj_of(uf, nbin = 100L)$loss(par), obj_of(uf)$loss(par))
+  expect_equal(brms:::cox_lost_groups(rep(-1, 300), 100L), rep(1L, 300))
+  expect_true(is.finite(obj_of(rep(-1, 300), nbin = 100L)$loss(par)))
+  # more distinct values than bins: 100 groups
+  expect_equal(max(brms:::cox_lost_groups(rnorm(300), 100L)), 100L)
+})
+
 test_that("as_brmsfit() handles left and interval censoring", {
   # left (-1) and interval (2) censoring
   dat_i <- dat

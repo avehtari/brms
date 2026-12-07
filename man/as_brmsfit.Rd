@@ -182,11 +182,12 @@ Each projected draw comes from one draw of the reference model
   \code{shape}.
   \item Families \code{gaussian}, \code{bernoulli}, \code{binomial},
   \code{poisson}, \code{cumulative}, \code{negbinomial}, \code{weibull},
-  \code{lognormal}, \code{beta_binomial}, \code{zero_inflated_binomial}
-  and \code{zero_inflated_beta_binomial}, with the latent projection.
+  \code{lognormal}, \code{cox}, \code{beta_binomial},
+  \code{zero_inflated_binomial} and \code{zero_inflated_beta_binomial},
+  with the latent projection.
   \item Addition terms \code{trials} and \code{weights}.
-  \item Addition terms \code{cens} and \code{trunc}, with the latent
-  projection only.
+  \item Addition terms \code{cens}, \code{trunc} and \code{bhaz} (without
+  argument \code{gr}), with the latent projection only.
   \item Smooth terms \code{s} and \code{t2}.
   \item Monotonic terms \code{mo}, also in interactions, except terms
   with more than one \code{mo} call and the augmented-data projection.
@@ -222,6 +223,9 @@ Each projected draw comes from one draw of the reference model
   \code{cumulative}: the other distributional parameters (for example
   \code{shape}, \code{phi} and \code{zi}) are those of the reference
   draw, or their fixed values.
+  \item \code{cox}: the coefficients \code{sbhaz} of the baseline hazard
+  are those of the reference draw if the projection has no lost signal,
+  with the basis of the reference model.
   \item \code{cumulative}: each threshold is the threshold of the
   reference draw minus the projected intercept.
   }
@@ -264,19 +268,26 @@ Each projected draw comes from one draw of the reference model
   \item \code{weibull} (log link only): \code{shape} and a shift of the
   intercept minimize the KL divergence from the integrated predictive
   distribution (the result does not depend on the observations).
+  \item \code{cox} (log link only): \eqn{b}, \eqn{a} and the coefficients
+  \code{sbhaz} of the baseline hazard minimize the KL divergence from the
+  integrated distributions of the times, summed over the observations of
+  the reference model with the observation weights. The KL divergence
+  uses 200 intervals between the boundary knots of the baseline hazard,
+  the times beyond the upper knot and 5 Gauss-Hermite nodes. Without
+  offsets, observations with the same linear predictor form one group;
+  with more than 100 distinct linear predictors, the groups are 100
+  quantile bins of the linear predictor.
   }
-  \eqn{a}, \eqn{b}, \code{shape} and \code{phi} come from the data of the
-  reference model; for new data, the predictions use the same values, so
-  the means are exact only for the probit and the log-link closed forms.
-  For the zero-inflated
-  families, \code{phi} leaves out the zero-inflation.
-  \code{as_brmsfit} gives a
-  message and keeps the submodel without the lost signal for
-  \code{weibull} with other links and for \code{binomial} with the log
-  link. The stored validated elpd and the in-sample lpd in its
-  \code{p_loo} (or \code{p_kfold}) come from \pkg{projpred}. Other
-  results, for example \code{log_lik} and the LOO without validated
-  search, use the approximation.
+  \eqn{a}, \eqn{b}, \code{shape}, \code{phi} and \code{sbhaz} come from the
+  data of the reference model; for new data, the predictions use the same
+  values, so the means are exact only for the probit and the log-link
+  closed forms. For the zero-inflated families, \code{phi} leaves out the
+  zero-inflation. \code{as_brmsfit} gives a message and keeps the submodel
+  without the lost signal for \code{weibull} and \code{cox} with other
+  links and for \code{binomial} with the log link. The stored validated
+  elpd and the in-sample lpd in its \code{p_loo} (or \code{p_kfold}) come
+  from \pkg{projpred}. Other results, for example \code{log_lik} and the
+  LOO without validated search, use the approximation.
 
   If \code{latent} of the \code{vsel} method differs from the projection
   approach of the search, \code{as_brmsfit} makes a new reference model
