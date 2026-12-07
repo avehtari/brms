@@ -224,8 +224,9 @@ Each projected draw comes from one draw of the reference model
   \code{shape}, \code{phi} and \code{zi}) are those of the reference
   draw, or their fixed values.
   \item \code{cox}: the coefficients \code{sbhaz} of the baseline hazard
-  are those of the reference draw if the projection has no lost signal,
-  with the basis of the reference model.
+  are those of the reference draw, with the basis of the reference model,
+  if the projection has no lost signal, for links other than \code{log},
+  and for draws for which the fit of the lost signal fails.
   \item \code{cumulative}: each threshold is the threshold of the
   reference draw minus the projected intercept.
   }
@@ -275,8 +276,8 @@ Each projected draw comes from one draw of the reference model
   uses 200 intervals between the boundary knots of the baseline hazard,
   the times beyond the upper knot and 5 Gauss-Hermite nodes. Without
   offsets, observations with the same linear predictor form one group;
-  with more than 100 distinct linear predictors, the groups are 100
-  quantile bins of the linear predictor.
+  with more than 100 distinct linear predictors, the groups are at most
+  100 quantile bins of the linear predictor.
   }
   \eqn{a}, \eqn{b}, \code{shape}, \code{phi} and \code{sbhaz} come from the
   data of the reference model; for new data, the predictions use the same

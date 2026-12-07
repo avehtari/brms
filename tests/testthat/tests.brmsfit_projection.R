@@ -2297,6 +2297,19 @@ test_that("as_brmsfit() converts latent projections of cox models", {
   fit_prj <- SW(as_brmsfit(prj, loo = FALSE))
   expect_equal(fit_prj$basis$bhaz$basis_matrix,
                fit_cx$basis$bhaz$basis_matrix)
+  # with the defaults of the brms version of the fit: before brms 2.23.2,
+  # the knots came from all times, not only from the event times
+  fit_old$version$brms <- package_version("2.23.0")
+  bs_old <- brms:::projection_bhaz_basis(fit_old)
+  bs_all <- brms:::bhaz_basis_matrix(
+    dat$ypos, args = list(df = 5, intercept = TRUE)
+  )
+  for (a in c("knots", "Boundary.knots")) {
+    expect_equal(attr(bs_old, a), attr(bs_all, a))
+  }
+  expect_false(isTRUE(all.equal(attr(bs_old, "knots"),
+                                attr(fit_cx$basis$bhaz$basis_matrix, "knots"))))
+  expect_null(getOption(".brmsfit_version"))
 
   # baseline hazards that vary between groups are not supported
   fit_gr <- ref_fit_cox(ypos | cens(cc) + bhaz(gr = f) ~ x1 + x2, dat,
@@ -2322,6 +2335,18 @@ test_that("as_brmsfit() holds the lost signal of cox models", {
   # (the draws of this test do not fit the data; summed over 40
   # observations)
   expect_lpd_lost(fit_prj, prj, tol = 2)
+  # the fit is closer to projpred's lpd than the submodel without the lost
+  # signal (only with brms versions that have the response-scale functions)
+  pl <- SM(projpred::proj_linpred(prj, transform = TRUE, integrated = FALSE))
+  if (!all(is.na(pl$lpd))) {
+    lpd_ref <- lpd_mean(sub_rows(pl$lpd, keep))
+    prj0 <- prj
+    prj0$lost_sd[] <- 0
+    fit_none <- SW(SM(as_brmsfit(prj0, loo = FALSE)))
+    diff_fit <- sum(abs(lpd_mean(log_lik(fit_prj)) - lpd_ref))
+    diff_none <- sum(abs(lpd_mean(log_lik(fit_none)) - lpd_ref))
+    expect_lt(diff_fit, diff_none)
+  }
   # no approximation for the identity link: the old draws, with a message
   fit_ci <- ref_fit_cox(ypos | cens(cc) ~ x1 + x2, dat, cox("identity"),
                         cf = c(b_Intercept = 3, b_x1 = 0.5, b_x2 = 0.5))
@@ -2329,6 +2354,23 @@ test_that("as_brmsfit() holds the lost signal of cox models", {
   expect_message(fit_prj <- SW(as_brmsfit(prj, loo = FALSE)),
                  "family 'cox' with link 'identity'")
   expect_null(fit_prj$projpred$lost_signal)
+})
+
+test_that("as_brmsfit() holds the lost signal of cox models with offsets", {
+  skip_if_not(projpred_has_lost)
+  # with an offset, each observation is its own group
+  fit_co <- ref_fit_cox(ypos | cens(cc) ~ x1 + x2 + offset(0.3 * x3), dat,
+                        cf = c(b_Intercept = -1, b_x1 = 0.5, b_x2 = 0.5))
+  prj <- project_lost(fit_co, "x1", seed = 38)
+  fit_prj <- SM(as_brmsfit(prj, loo = FALSE))
+  keep <- fit_prj$projpred$draw_ids_prj
+  b_ratio <- as.vector(as.matrix(fit_prj, variable = "b_x1")) /
+    as.matrix(prj, nm_scheme = "brms")[keep, "b_x1"]
+  expect_true(all(b_ratio < 1))
+  sbhaz <- as.matrix(fit_prj, variable = "^sbhaz\\[", regex = TRUE)
+  expect_equal(unname(rowSums(sbhaz)), rep(1, nrow(sbhaz)))
+  expect_true(all(is.finite(log_lik(fit_prj))))
+  expect_lpd_lost(fit_prj, prj, tol = 2)
 })
 
 test_that("the KL fit of the lost signal of cox models is correct", {
@@ -2383,6 +2425,19 @@ test_that("the KL fit of the lost signal of cox models is correct", {
   expect_true(is.finite(obj_of(rep(-1, 300), nbin = 100L)$loss(par)))
   # more distinct values than bins: 100 groups
   expect_equal(max(brms:::cox_lost_groups(rnorm(300), 100L)), 100L)
+  # an observation with weight 0 is left out
+  draws <- rbind(sb, sb)
+  colnames(draws) <- paste0("sbhaz[", seq_along(sb), "]")
+  eta <- rbind(u, 0.8 * u)
+  basis <- fit_cx$basis$bhaz$basis_matrix
+  w0 <- replace(rep(1, n), 1, 0)
+  out_w0 <- brms:::cox_lost_draws(draws, eta = eta, offs = rep(0, n),
+                                  wobs = w0, lost_sd = c(0.5, 0.3),
+                                  basis = basis)
+  out_drop <- brms:::cox_lost_draws(draws, eta = eta[, -1],
+                                    offs = rep(0, n - 1), wobs = rep(1, n - 1),
+                                    lost_sd = c(0.5, 0.3), basis = basis)
+  expect_equal(out_w0, out_drop)
 })
 
 test_that("as_brmsfit() handles left and interval censoring", {
