@@ -196,8 +196,9 @@
 #'   \code{shape}, \code{phi} and \code{zi}) are those of the reference
 #'   draw, or their fixed values.
 #'   \item \code{cox}: the coefficients \code{sbhaz} of the baseline hazard
-#'   are those of the reference draw if the projection has no lost signal,
-#'   with the basis of the reference model.
+#'   are those of the reference draw, with the basis of the reference model,
+#'   if the projection has no lost signal, for links other than \code{log},
+#'   and for draws for which the fit of the lost signal fails.
 #'   \item \code{cumulative}: each threshold is the threshold of the
 #'   reference draw minus the projected intercept.
 #'   }
@@ -247,8 +248,8 @@
 #'   uses 200 intervals between the boundary knots of the baseline hazard,
 #'   the times beyond the upper knot and 5 Gauss-Hermite nodes. Without
 #'   offsets, observations with the same linear predictor form one group;
-#'   with more than 100 distinct linear predictors, the groups are 100
-#'   quantile bins of the linear predictor.
+#'   with more than 100 distinct linear predictors, the groups are at most
+#'   100 quantile bins of the linear predictor.
 #'   }
 #'   \eqn{a}, \eqn{b}, \code{shape}, \code{phi} and \code{sbhaz} come from the
 #'   data of the reference model; for new data, the predictions use the same
@@ -611,18 +612,7 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   fit_sub <- projection_copy_sm_basis(fit_sub, fit)
   if (is_cox(family)) {
     # the submodel uses the baseline hazard basis of the reference model
-    # (brms 2.23.0 stored it with the predictor terms)
-    bs <- fit$basis$bhaz$basis_matrix %||%
-      fit$basis$dpars$mu$bhaz$basis_matrix
-    if (is.null(bs)) {
-      # as in data_bhaz(), the basis of the data of the reference model with
-      # the defaults of its brms version
-      old_opts <- options(.brmsfit_version = fit$version$brms)
-      bs <- bhaz_basis(brmsterms(bform), data = fit$data,
-                       args = family_info(brmsterms(bform), "bhaz")$args)
-      options(old_opts)
-    }
-    fit_sub$basis$bhaz$basis_matrix <- bs
+    fit_sub$basis$bhaz$basis_matrix <- projection_bhaz_basis(fit)
   }
   draws <- as.matrix(prj, nm_scheme = "brms")[ch$keep, , drop = FALSE]
   draws <- projection_mo_draws(draws, fit_sub)
@@ -673,7 +663,8 @@ projection_to_brmsfit <- function(prj, loo = TRUE, vsel = NULL) {
   )
   if (!is.null(lost)) {
     # the family of the reference model and, per draw, the SD of the lost
-    # signal and the change a + b * eta of the linear predictor
+    # signal and the change a + b * eta of the linear predictor (cox: the
+    # lost signal also changes 'sbhaz')
     fit_sub$projpred$family_ref <- family
     fit_sub$projpred$lost_signal <- list(sd = lost_sd, a = lost$a, b = lost$b)
   }
@@ -1608,15 +1599,19 @@ cox_lost_draws <- function(draws, eta, offs, wobs, lost_sd, basis) {
   a <- rep(0, ndr)
   b <- rep(1, ndr)
   grid <- cox_lost_grid(basis, n = 200L)
+  # 5 nodes, not the option 'projpred.latent_lost_nodes': more nodes give
+  # almost the same fit and take longer
   gh <- gauss_hermite_normal(5L)
   # without offsets, observations with similar linear predictors share one
-  # representative
+  # representative; with offsets, the fit needs 200 x nobs matrices
   nbin <- if (all(offs == 0)) 100L else 0L
+  # observations with weight 0 do not enter the KL divergence
+  keep <- wobs > 0
   n_failed <- 0L
   for (s in which(lost_sd > 0)) {
     obj <- cox_lost_objective(
-      sbhaz[s, ], u = eta[s, ] - offs, offs = offs, wobs = wobs,
-      d = lost_sd[s], grid = grid, gh = gh, nbin = nbin
+      sbhaz[s, ], u = eta[s, keep] - offs[keep], offs = offs[keep],
+      wobs = wobs[keep], d = lost_sd[s], grid = grid, gh = gh, nbin = nbin
     )
     o <- try(optim(obj$start, obj$loss, obj$grad, method = "BFGS",
                    control = list(reltol = 1e-12, maxit = 500L)),
@@ -2063,6 +2058,23 @@ projection_copy_sm_basis <- function(fit_sub, fit) {
   }
   fit_sub$basis$dpars$mu$sm <- setNames(sm_ref[idx], names(sm_sub))
   fit_sub
+}
+
+# the M-spline basis of the baseline hazard of the Cox reference model 'fit':
+# the stored basis (brms 2.23.0 stored it with the predictor terms), or, as in
+# data_bhaz(), the basis of the data of the fit with the defaults of its brms
+# version
+projection_bhaz_basis <- function(fit) {
+  out <- fit$basis$bhaz$basis_matrix %||%
+    fit$basis$dpars$mu$bhaz$basis_matrix
+  if (is.null(out)) {
+    old_opts <- options(.brmsfit_version = fit$version$brms)
+    on.exit(options(old_opts))
+    bterms <- brmsterms(formula(fit))
+    out <- bhaz_basis(bterms, data = fit$data,
+                      args = family_info(bterms, "bhaz")$args)
+  }
+  out
 }
 
 # stop with a clear message if the projected draws do not have the
