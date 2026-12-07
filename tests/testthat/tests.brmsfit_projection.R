@@ -1129,6 +1129,28 @@ expect_lpd_lost <- function(fit_prj, prj, tol = 0.5) {
                   sum(lpd_mean(sub_rows(pl$lpd, keep)))), tol)
 }
 
+# expect that p_loo (or p_kfold) of the stored criterion 'crit' of 'fit_prj'
+# is the in-sample lpd of projpred (with the integral over the lost signal)
+# minus the validated elpd; 'fit_prj' is as_brmsfit(vs, nterms = 1,
+# ndraws = 100, seed = seed)
+# @return the in-sample lpd of projpred of all observations
+check_ploo_projpred <- function(fit_prj, vs, crit, seed) {
+  prj <- SW(SM(projpred::project(vs, nterms = 1, ndraws = 100, seed = seed)))
+  # the same projected draws as in as_brmsfit()
+  expect_equal(fit_prj$projpred$draw_ids_ref,
+               brms:::projection_chains(prj, vs$refmodel$fit)$ref_ids)
+  keep <- fit_prj$projpred$draw_ids_prj
+  pl <- SM(projpred::proj_linpred(prj, transform = TRUE))
+  lpd <- lpd_mean(sub_rows(pl$lpd, keep))
+  pw <- fit_prj$criteria[[crit]]$pointwise
+  sfx <- if (crit == "kfold") "kfold" else "loo"
+  idx <- if (crit == "loo_subsample") pw[, "idx"] else seq_len(nrow(pw))
+  expect_equal(unname(pw[, paste0("p_", sfx)]),
+               unname(lpd[idx] - pw[, paste0("elpd_", sfx)]),
+               tolerance = 1e-8)
+  invisible(lpd)
+}
+
 test_that("as_brmsfit() holds the lost signal of Poisson models", {
   skip_if_not(projpred_has_lost)
   # negbinomial with the mean exp(eta + d^2 / 2)
@@ -1592,9 +1614,37 @@ test_that("as_brmsfit() of a latent vsel with the lost signal stores the LOO", {
   lo <- SM(loo(fit_prj))
   expect_equal(lo$estimates["elpd_loo", "Estimate"], summary_elpd(vs, 1),
                tolerance = 1e-6)
+  lpd_prj <- check_ploo_projpred(fit_prj, vs, "loo", seed = 33)
+  expect_gt(lo$estimates["p_loo", "Estimate"], 0)
+  # (the negbinomial approximation is close: the summed lpd differ by 2e-4)
+  expect_gt(abs(sum(lpd_mean(log_lik(fit_prj))) - sum(lpd_prj)), 1e-5)
   lo_nv <- SW(loo(fit_prj, validated = FALSE))
   expect_s3_class(lo_nv, "psis_loo")
   expect_false(anyNA(lo_nv$pointwise[, "elpd_loo"]))
+})
+
+test_that("p_loo of a validated elpd with the lost signal uses projpred", {
+  skip_if_not(projpred_has_lost)
+  withr::local_options(projpred.latent_lost = "draws")
+  vs_ss <- SW(SM(projpred::cv_varsel(
+    fit_pois, latent = TRUE, validate_search = TRUE, nterms_max = 1,
+    nloo = 15, seed = 34, verbose = FALSE
+  )))
+  fit_ss <- SW(SM(as_brmsfit(vs_ss, nterms = 1, ndraws = 100, seed = 34)))
+  check_ploo_projpred(fit_ss, vs_ss, "loo_subsample", seed = 34)
+  K <- 4
+  folds <- rep(seq_len(K), length.out = n)
+  cvfits <- lapply(seq_len(K), function(k) {
+    ref_fit_glm(cnt ~ x1 + x2 + offset(log(expo)), dat[folds != k, ],
+                poisson(), seed = k + 10)
+  })
+  attr(cvfits, "folds") <- folds
+  vs_kf <- SW(SM(projpred::cv_varsel(
+    fit_pois, latent = TRUE, cv_method = "kfold", cvfits = cvfits,
+    nterms_max = 1, seed = 34, verbose = FALSE
+  )))
+  fit_kf <- SW(SM(as_brmsfit(vs_kf, nterms = 1, ndraws = 100, seed = 34)))
+  check_ploo_projpred(fit_kf, vs_kf, "kfold", seed = 34)
 })
 
 test_that("as_brmsfit() holds the lost signal of families with trials", {
