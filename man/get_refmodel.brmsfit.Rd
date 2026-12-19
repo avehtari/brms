@@ -107,6 +107,16 @@ The \code{extract_model_data} function used internally by
   all of \code{latent_ilink}, \code{latent_ll_oscale}, and
   \code{latent_ppd_oscale}.
 
+  \pkg{projpred} does not support distributional models. An exception is a
+  distributional parameter with only an intercept in its formula, for
+  example \code{zi ~ 1}. \pkg{projpred} selects no terms for this
+  parameter. The response-scale functions of \pkg{brms} use its draws in
+  the same way as the draws of a parameter without a formula. For
+  \code{sigma} of \code{gaussian} and \code{lognormal} models and for
+  \code{shape} of \code{Gamma} models, its draws are the default of
+  argument \code{dis}. The exception does not apply to the parameters
+  \code{mu} of mixture models and \code{disc} of ordinal models.
+
   With \code{latent = FALSE}, \pkg{projpred} ignores the addition terms
   \code{se}, \code{mi} (with argument \code{sdy}), \code{trunc},
   \code{cens}, and \code{rate}, and \pkg{brms} gives a warning. Models with

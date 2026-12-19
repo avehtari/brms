@@ -452,6 +452,68 @@ test_that("projpred latent projection supports zero-inflated and hurdle counts",
   }
 }))
 
+test_that("projpred accepts distributional parameters with only an intercept",
+          suppressWarnings({
+  set.seed(1234)
+  dat <- sim_latent_data()
+  dat$y_zinb <- ifelse(runif(nrow(dat)) < 0.2, 0, dat$y_nb)
+  dat$y_gauss <- dat$eta + rnorm(nrow(dat), sd = 0.5)
+  dat$o <- 0.1
+  dat$y_ord <- dat$y_pois + 1
+
+  # the functions use the draws of 'zi' and give the brms results
+  fit_zi <- brm(bf(y_zinb ~ x1 + x2 + x3, zi ~ 1), data = dat,
+                family = zero_inflated_negbinomial(), refresh = 0)
+  out <- check_latent_oscale(fit_zi, info = "zi ~ 1")
+  # projpred's own functions have no 'latent_epred'
+  expect_false(is.null(out$ref$family$latent_epred))
+
+  # 'sigma ~ 1' gives the default 'dis' from the draws of its intercept
+  fit_sigma <- brm(bf(y_gauss ~ x1 + x2 + x3, sigma ~ 1), data = dat,
+                   refresh = 0)
+  sigma <- exp(as.data.frame(fit_sigma, variable = "b_sigma_Intercept")[[1]])
+  ref <- projpred::get_refmodel(fit_sigma, latent = TRUE)
+  expect_equal(ref$dis, sigma)
+  ll <- ref$family$latent_ll_oscale(
+    posterior_linpred(fit_sigma, transform = TRUE), dis = ref$dis,
+    y_oscale = ref$y_oscale, cens = NULL,
+    cl_ref = seq_len(ndraws(fit_sigma))
+  )
+  expect_equivalent(ll, log_lik(fit_sigma))
+  ref_trad <- projpred::get_refmodel(fit_sigma)
+  expect_equal(ref_trad$dis, sigma)
+
+  # other distributional models give an error
+  fits_distr <- list(
+    "zi ~ x1" = brm(bf(y_zinb ~ x1, zi ~ x1), data = dat,
+                    family = zero_inflated_negbinomial(), empty = TRUE),
+    "zi ~ 1 + offset(o)" = brm(bf(y_zinb ~ x1, zi ~ 1 + offset(o)),
+                               data = dat, empty = TRUE,
+                               family = zero_inflated_negbinomial()),
+    "disc ~ 1" = brm(bf(y_ord ~ x1, disc ~ 1), data = dat,
+                     family = cumulative(), empty = TRUE),
+    "non-linear sigma" = brm(bf(y_gauss ~ x1, nlf(sigma ~ a * x2), a ~ 1),
+                             data = dat, empty = TRUE),
+    "mixture" = brm(y_gauss ~ x1, data = dat, empty = TRUE,
+                    family = mixture(gaussian, gaussian))
+  )
+  for (case in names(fits_distr)) {
+    expect_error(
+      projpred::get_refmodel(fits_distr[[case]], latent = TRUE),
+      "Projpred does not support distributional models.", fixed = TRUE,
+      info = case
+    )
+  }
+  # the traditional projection gives the same error ('mixture' stops earlier)
+  for (case in setdiff(names(fits_distr), "mixture")) {
+    expect_error(
+      projpred::get_refmodel(fits_distr[[case]]),
+      "Projpred does not support distributional models.", fixed = TRUE,
+      info = case
+    )
+  }
+}))
+
 test_that("projpred latent projection supports families with trials",
           suppressWarnings({
   set.seed(1234)

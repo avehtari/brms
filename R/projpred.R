@@ -68,6 +68,16 @@
 #'   all of \code{latent_ilink}, \code{latent_ll_oscale}, and
 #'   \code{latent_ppd_oscale}.
 #'
+#'   \pkg{projpred} does not support distributional models. An exception is a
+#'   distributional parameter with only an intercept in its formula, for
+#'   example \code{zi ~ 1}. \pkg{projpred} selects no terms for this
+#'   parameter. The response-scale functions of \pkg{brms} use its draws in
+#'   the same way as the draws of a parameter without a formula. For
+#'   \code{sigma} of \code{gaussian} and \code{lognormal} models and for
+#'   \code{shape} of \code{Gamma} models, its draws are the default of
+#'   argument \code{dis}. The exception does not apply to the parameters
+#'   \code{mu} of mixture models and \code{disc} of ordinal models.
+#'
 #'   With \code{latent = FALSE}, \pkg{projpred} ignores the addition terms
 #'   \code{se}, \code{mi} (with argument \code{sdy}), \code{trunc},
 #'   \code{cens}, and \code{rate}, and \pkg{brms} gives a warning. Models with
@@ -143,8 +153,16 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
 
   # check if the model is supported by projpred
   bterms <- brmsterms(formula)
-  if (length(bterms$dpars) > 1L && !conv_cats_dpars(family)) {
-    stop2("Projpred does not support distributional models.")
+  if (!conv_cats_dpars(family)) {
+    # a dpar with only an intercept (for example 'zi ~ 1') has no terms to
+    # select, so brms uses its draws as those of a dpar without a formula
+    # (except for the 'mu' dpars of mixtures and for 'disc')
+    dpars_other <- setdiff(names(bterms$dpars), "mu")
+    icpt_only <- ulapply(bterms$dpars[dpars_other], is_intercept_only_dpar) &
+      !dpar_class(dpars_other) %in% c("mu", "disc")
+    if (!all(icpt_only)) {
+      stop2("Projpred does not support distributional models.")
+    }
   }
   if (conv_cats_dpars(family) && length(formula$pforms)) {
     stop2("Projpred does not support category-specific formulas.")
@@ -153,7 +171,8 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     stop2("Projpred does not support non-linear models.")
   }
   # get_effect() checks the terms of all dpars: if conv_cats_dpars(family),
-  # the dpars are 'mu<category>' (no 'mu'); other dpars stopped above
+  # the dpars are 'mu<category>' (no 'mu'); other dpars stopped above or have
+  # only an intercept
   not_ok_term_types <- setdiff(
     all_term_types(), c("fe", "re", "offset", "sm", "sp")
   )
@@ -270,11 +289,9 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
   # projpred requires the dispersion parameter if present
   if (is.null(dis) && !latent) {
     if (family$family == "gaussian") {
-      dis <- paste0("sigma", usc(resp))
-      dis <- as.data.frame(object, variable = dis)[[dis]]
+      dis <- dpar_draws_projpred(object, "sigma", bterms = bterms, resp = resp)
     } else if (family$family == "Gamma") {
-      dis <- paste0("shape", usc(resp))
-      dis <- as.data.frame(object, variable = dis)[[dis]]
+      dis <- dpar_draws_projpred(object, "shape", bterms = bterms, resp = resp)
     }
   } else if (is.null(dis) && latent) {
     # the SD of the latent Gaussian distribution, if the family has a dpar
@@ -282,8 +299,8 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     dis_dpar <- latent_dis_dpar(family_name, family$link)
     # with 'se(sigma = FALSE)', 'sigma' is fixed at 0
     if (!is.null(dis_dpar) && !no_sigma(bterms)) {
-      dis <- paste0(dis_dpar, usc(resp))
-      dis <- as.data.frame(object, variable = dis)[[dis]]
+      dis <- dpar_draws_projpred(object, dis_dpar, bterms = bterms,
+                                 resp = resp)
     }
   }
 
@@ -555,8 +572,9 @@ latent_ilink_cumulative <- function(object, family, bterms, resp) {
 # analyses with the latent projection. The functions call log_lik_<family>(),
 # posterior_predict_<family>(), and posterior_epred_<family>() with `mu`
 # replaced by the (projected) predictions. A family can be added here if these
-# functions use only `mu`, dpars that are not predicted, and the data elements
-# set in latent_oscale_funs() (`Y`, `cens`, `lb`, `ub`, and `trials`).
+# functions use only `mu`, dpars without predictors (at most an intercept, see
+# is_intercept_only_dpar()), and the data elements set in latent_oscale_funs()
+# (`Y`, `cens`, `lb`, `ub`, and `trials`).
 # Element `dis` names a dpar that is the SD of the latent Gaussian distribution
 # if the link is the identity (see latent_dis_dpar()).
 # Element `trials` is TRUE if the functions use the numbers of trials. projpred
@@ -594,6 +612,41 @@ latent_dis_dpar <- function(family_name, link) {
     return(NULL)
   }
   latent_oscale_families()[[family_name]]$dis
+}
+
+# Does the formula of a dpar have only an intercept (for example 'zi ~ 1')?
+# @param bterms_dpar The element of the dpar in `brmsterms()$dpars`.
+# @return TRUE or FALSE.
+is_intercept_only_dpar <- function(bterms_dpar) {
+  if (!is.btl(bterms_dpar)) {
+    # a non-linear formula of the dpar
+    return(FALSE)
+  }
+  fe_terms <- terms(bterms_dpar$fe)
+  other_types <- setdiff(all_term_types(), "fe")
+  has_other <- ulapply(other_types, function(t) {
+    length(get_effect(bterms_dpar, target = t)) > 0L
+  })
+  attr(fe_terms, "intercept") == 1L &&
+    !length(attr(fe_terms, "term.labels")) && !any(has_other)
+}
+
+# The draws of a dpar without a formula or with only an intercept (see
+# is_intercept_only_dpar()), on the scale of the dpar.
+# @param object A brmsfit object.
+# @param dpar The name of the dpar.
+# @param bterms The brmsterms object of the response.
+# @param resp The name of the response or NULL.
+# @return A vector with one value per draw.
+dpar_draws_projpred <- function(object, dpar, bterms, resp = NULL) {
+  if (dpar %in% names(bterms$dpars)) {
+    # the predictions are the same for all observations
+    out <- posterior_linpred(object, resp = resp, dpar = dpar,
+                             transform = TRUE)
+    return(as.vector(out[, 1]))
+  }
+  variable <- paste0(dpar, usc(resp))
+  as.data.frame(object, variable = variable)[[variable]]
 }
 
 # Do the response-scale functions of the family use the numbers of trials (see
@@ -782,12 +835,19 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
   # workers would contain the fit twice):
   rm(object)
   dis_dpar <- latent_dis_dpar(family_name, family$link)
-  # other dpars are not predicted (no distributional models) and their draws
-  # are aggregated in the same way as the projected draws; rep_len() is
-  # required for fixed dpars of older models, which are single values
+  # other dpars have no predictors (at most an intercept, see
+  # get_refmodel.brmsfit()) and their draws are aggregated in the same way as
+  # the projected draws; rep_len() is required for fixed dpars of older
+  # models, which are single values
   prep$dpars$mu <- NULL
-  aux_draws <- lapply(prep$dpars[setdiff(names(prep$dpars), dis_dpar)],
-                      function(x) as.matrix(rep_len(x, prep$ndraws)))
+  aux_dpars <- setdiff(names(prep$dpars), dis_dpar)
+  aux_draws <- lapply(aux_dpars, function(dp) {
+    # a dpar with only an intercept has the same value for all observations,
+    # so the draws of the first observation are enough
+    draws <- get_dpar(prep, dp, i = 1)
+    as.matrix(rep_len(draws, prep$ndraws))
+  })
+  names(aux_draws) <- aux_dpars
   # truncation bounds are the same for all observations (see above)
   lb <- prep$data[["lb"]][1]
   ub <- prep$data[["ub"]][1]
