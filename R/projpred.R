@@ -1022,14 +1022,15 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
   }
   # projpred passes 'data_oscale' to the response-scale functions only if the
   # family has 'latent_oscale_vars'
-  latent_ll_oscale <- function(ilpreds, dis, y_oscale,
-                               wobs = rep(1, ncol(ilpreds)), cens, cl_ref,
-                               wdraws_ref = rep(1, length(cl_ref)),
+  latent_ll_oscale <- function(ilpreds, dis, y_oscale, wobs = NULL, cens,
+                               cl_ref, wdraws_ref = rep(1, length(cl_ref)),
                                data_oscale = NULL) {
     prep_ll <- latent_prep(
       ilpreds, dis, cl_ref = cl_ref, wdraws_ref = wdraws_ref,
       data_oscale = data_oscale
     )
+    # (with 'dpars_pred', 'ilpreds' is a list, so the default uses 'prep_ll')
+    wobs <- wobs %||% rep(1, prep_ll$nobs)
     prep_ll$data$Y <- y_oscale
     if (!is.null(cens)) {
       prep_ll$data$cens <- prepare_cens(cens)
