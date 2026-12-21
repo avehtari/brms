@@ -78,6 +78,16 @@
 #'   argument \code{dis}. The exception does not apply to the parameters
 #'   \code{mu} of mixture models and \code{disc} of ordinal models.
 #'
+#'   With \code{latent = TRUE}, \pkg{projpred} also supports the families
+#'   \code{zero_inflated_poisson} and \code{zero_inflated_negbinomial} with a
+#'   formula for \code{zi}, and \code{hurdle_poisson} and
+#'   \code{hurdle_negbinomial} with a formula for \code{hu}, if this formula
+#'   has the same terms as the formula of \code{mu} and no offset. The
+#'   submodels then have the same terms for both parameters. The search uses
+#'   the Kullback-Leibler divergence of the response distributions, which
+#'   \pkg{brms} computes from the latent predictors of both parameters and the
+#'   draws of \code{shape}.
+#'
 #'   With \code{latent = FALSE}, \pkg{projpred} ignores the addition terms
 #'   \code{se}, \code{mi} (with argument \code{sdy}), \code{trunc},
 #'   \code{cens}, and \code{rate}, and \pkg{brms} gives a warning. Models with
@@ -153,6 +163,8 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
 
   # check if the model is supported by projpred
   bterms <- brmsterms(formula)
+  # the predicted dpars other than 'mu' (see latent_shared_dpar())
+  dpars_pred <- character(0)
   if (!conv_cats_dpars(family)) {
     # a dpar with only an intercept (for example 'zi ~ 1') has no terms to
     # select, so brms uses its draws as those of a dpar without a formula
@@ -160,8 +172,19 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     dpars_other <- setdiff(names(bterms$dpars), "mu")
     icpt_only <- ulapply(bterms$dpars[dpars_other], is_intercept_only_dpar) &
       !dpar_class(dpars_other) %in% c("mu", "disc")
-    if (!all(icpt_only)) {
+    dpars_pred <- dpars_other[!icpt_only]
+    shared <- latent &&
+      identical(dpars_pred, latent_shared_dpar(family_name)) &&
+      all(ulapply(dpars_pred, function(dp) {
+        has_shared_terms(bterms$dpars$mu, bterms$dpars[[dp]])
+      }))
+    if (length(dpars_pred) && !shared) {
       stop2("Projpred does not support distributional models.")
+    }
+    if (length(dpars_pred) &&
+        !"dpars" %in% names(formals(projpred::init_refmodel))) {
+      stop2("Distributional models need a version of projpred that ",
+            "supports them. Please update package 'projpred'.")
     }
   }
   if (conv_cats_dpars(family) && length(formula$pforms)) {
@@ -227,7 +250,8 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     require_package("projpred", "3.1.0")
     # brms adds its functions only if the user passes none of these arguments
     oscale_args <- c("latent_ilink", "latent_ll_oscale", "latent_ppd_oscale",
-                     "latent_epred", "latent_y_unqs", "latent_oscale_vars")
+                     "latent_epred", "latent_y_unqs", "latent_oscale_vars",
+                     "latent_kl_oscale")
     user_oscale <- any(oscale_args %in% names(list(...)))
     # the latent projection of projpred does not support observation weights
     mdata <- .extract_model_data(object, resp = resp, extract_y = FALSE)
@@ -337,6 +361,17 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     if (length(dim(out)) == 2) {
       out <- t(out)
     }
+    if (length(dpars_pred)) {
+      # one matrix of latent predictors per predicted dpar (argument 'dpars'
+      # of projpred::init_refmodel()), with the same group-level effects of
+      # new levels
+      out <- list(mu = out)
+      for (dp in dpars_pred) {
+        set.seed(refprd_seed)
+        lprd_args$dpar <- dp
+        out[[dp]] <- t(do_call(posterior_linpred, lprd_args))
+      }
+    }
     out
   }
 
@@ -396,6 +431,9 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     cvfun, extract_model_data, cvrefbuilder, latent, ...
   )
   from_cvrefbuilder <- isTRUE(args[["called_from_cvrefbuilder"]])
+  if (length(dpars_pred)) {
+    args$dpars <- c("mu", dpars_pred)
+  }
   if (aug_data) {
     c(args) <- list(
       augdat_link = get(paste0("link_", family$family), mode = "function"),
@@ -416,7 +454,8 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
       c(args) <- latent_oscale_funs(
         object = object, family = family, family_name = family_name,
         bterms = bterms, resp = resp, trials = trials_fit,
-        trials_var = trials_var, warn = !from_cvrefbuilder
+        trials_var = trials_var, warn = !from_cvrefbuilder,
+        dpars_pred = dpars_pred
       )
     }
     # TODO: If requested by users, add response-scale support for more families.
@@ -631,6 +670,38 @@ is_intercept_only_dpar <- function(bterms_dpar) {
     !length(attr(fe_terms, "term.labels")) && !any(has_other)
 }
 
+# The dpar that the latent projection supports with the same terms as 'mu'
+# (argument 'dpars' of projpred::init_refmodel()). The response-scale functions
+# of latent_oscale_funs() support it, including the KL divergence of
+# latent_kl_count().
+# @param family_name The brms name of the family.
+# @return The name of the dpar or character(0).
+latent_shared_dpar <- function(family_name) {
+  switch(family_name,
+    zero_inflated_poisson = ,
+    zero_inflated_negbinomial = "zi",
+    hurdle_poisson = ,
+    hurdle_negbinomial = "hu",
+    character(0)
+  )
+}
+
+# Does the formula of a dpar have the same terms as the formula of 'mu', and
+# no offset?
+# @param bterms_mu,bterms_dpar The elements of 'mu' and of the dpar in
+#   `brmsterms()$dpars`.
+# @return TRUE or FALSE.
+has_shared_terms <- function(bterms_mu, bterms_dpar) {
+  if (!is.btl(bterms_mu) || !is.btl(bterms_dpar)) {
+    return(FALSE)
+  }
+  terms_mu <- terms(bterms_mu$formula)
+  terms_dpar <- terms(bterms_dpar$formula)
+  setequal(attr(terms_mu, "term.labels"), attr(terms_dpar, "term.labels")) &&
+    attr(terms_mu, "intercept") == attr(terms_dpar, "intercept") &&
+    is.null(attr(terms_dpar, "offset"))
+}
+
 # The draws of a dpar without a formula or with only an intercept (see
 # is_intercept_only_dpar()), on the scale of the dpar.
 # @param object A brmsfit object.
@@ -785,21 +856,25 @@ oscale_var_label <- function(x) {
 #   (see get_refmodel.brmsfit()), or NULL. If not NULL, the functions take the
 #   numbers of trials from argument `data_oscale` instead of `trials`.
 # @param warn Warn if the model is not supported?
+# @param dpars_pred The predicted dpars other than 'mu' (see
+#   latent_shared_dpar()). With such a dpar, the functions get a named list
+#   of latent predictors of 'mu' and these dpars instead of 'mu' alone.
 #
 # @return NULL if projpred defines the functions for the family or if the
 #   model is not supported. Otherwise, a named list with elements
 #   `latent_ilink`, `latent_ll_oscale`, `latent_ppd_oscale`, `latent_epred`,
-#   and (with `trials_var`) `latent_oscale_vars` to be passed to
-#   projpred::extend_family().
+#   (with `trials_var`) `latent_oscale_vars`, and (with `dpars_pred`)
+#   `latent_kl_oscale` to be passed to projpred::extend_family().
 latent_oscale_funs <- function(object, family, family_name, bterms, resp,
                                trials = NULL, trials_var = NULL,
-                               warn = TRUE) {
+                               warn = TRUE, dpars_pred = character(0)) {
   # evaluate the arguments now: the returned functions keep the environment
   # of this call, and an argument that is not evaluated keeps the environment
   # of the caller, which holds the fit
   force(resp)
   force(trials)
   force(trials_var)
+  force(dpars_pred)
   warn <- as_one_logical(warn)
   # binomial models with one trial per observation and without 'cens' and
   # 'trunc' (no 'trials' here, see get_refmodel.brmsfit()) use the functions
@@ -835,12 +910,12 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
   # workers would contain the fit twice):
   rm(object)
   dis_dpar <- latent_dis_dpar(family_name, family$link)
-  # other dpars have no predictors (at most an intercept, see
-  # get_refmodel.brmsfit()) and their draws are aggregated in the same way as
+  # the dpars that are not predicted (at most an intercept, see
+  # get_refmodel.brmsfit()) have draws that are aggregated in the same way as
   # the projected draws; rep_len() is required for fixed dpars of older
   # models, which are single values
   prep$dpars$mu <- NULL
-  aux_dpars <- setdiff(names(prep$dpars), dis_dpar)
+  aux_dpars <- setdiff(names(prep$dpars), c(dis_dpar, dpars_pred))
   aux_draws <- lapply(aux_dpars, function(dp) {
     # a dpar with only an intercept has the same value for all observations,
     # so the draws of the first observation are enough
@@ -848,6 +923,8 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
     as.matrix(rep_len(draws, prep$ndraws))
   })
   names(aux_draws) <- aux_dpars
+  # the predicted dpars get their (projected) predictions in latent_prep()
+  prep$dpars[dpars_pred] <- NULL
   # truncation bounds are the same for all observations (see above)
   lb <- prep$data[["lb"]][1]
   ub <- prep$data[["ub"]][1]
@@ -889,10 +966,19 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
   pp_fun <- paste0("posterior_predict_", prep$family$fun)
   pp_fun <- get(pp_fun, asNamespace("brms"))
 
-  # prepare a brmsprep object for (projected) predictions 'ilpreds'
+  # prepare a brmsprep object for (projected) predictions 'ilpreds' (with
+  # 'dpars_pred', the named list of the latent predictors of all predicted
+  # dpars, which get their inverse links here)
   latent_prep <- function(ilpreds, dis, cl_ref, wdraws_ref, idxs = NULL,
                           data_oscale = NULL) {
     out <- prep
+    if (length(dpars_pred)) {
+      for (dp in dpars_pred) {
+        link_dp <- family[[paste0("link_", dp)]]
+        out$dpars[[dp]] <- inv_link(ilpreds[[dp]], link_dp)
+      }
+      ilpreds <- inv_link(ilpreds$mu, family$link)
+    }
     out$ndraws <- nrow(ilpreds)
     out$nobs <- ncol(ilpreds)
     out$dpars$mu <- ilpreds
@@ -926,6 +1012,12 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
 
   latent_ilink <- function(lpreds, cl_ref,
                            wdraws_ref = rep(1, length(cl_ref))) {
+    if (length(dpars_pred)) {
+      # the expected values, which depend on all predicted dpars
+      prep_il <- latent_prep(lpreds, dis = NULL, cl_ref = cl_ref,
+                             wdraws_ref = wdraws_ref)
+      return(posterior_epred_fun(prep_il))
+    }
     inv_link(lpreds, family$link)
   }
   # projpred passes 'data_oscale' to the response-scale functions only if the
@@ -942,7 +1034,7 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
     if (!is.null(cens)) {
       prep_ll$data$cens <- prepare_cens(cens)
     }
-    out <- lapply(seq_cols(ilpreds), log_lik_fun, prep = prep_ll)
+    out <- lapply(seq_len(prep_ll$nobs), log_lik_fun, prep = prep_ll)
     out <- do_call(cbind, out)
     out * rep(wobs, each = nrow(out))
   }
@@ -968,7 +1060,7 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
       ilpreds_resamp, dis_resamp, cl_ref = cl_ref, wdraws_ref = wdraws_ref,
       idxs = idxs_prjdraws, data_oscale = data_oscale
     )
-    out <- lapply(seq_cols(ilpreds_resamp), pp_fun, prep = prep_pp)
+    out <- lapply(seq_len(prep_pp$nobs), pp_fun, prep = prep_pp)
     out <- do_call(cbind, out)
     if (use_int(prep_pp$family)) {
       # as in posterior_predict(): round the invalid draws of truncated
@@ -998,5 +1090,79 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
   out <- nlist(latent_ilink, latent_ll_oscale, latent_ppd_oscale, latent_epred)
   # projpred passes the variable of 'trials_var' to the functions
   out$latent_oscale_vars <- trials_var
+  if (length(dpars_pred)) {
+    # the criterion of the search: for each cluster (or thinned draw) and
+    # observation, the weighted mean of the KL divergence from the reference
+    # draws of the cluster to the submodel, with the shape of each draw
+    link_dpar <- family[[paste0("link_", dpars_pred)]]
+    shape_draws <- aux_draws$shape
+    out$latent_kl_oscale <- function(lpreds_ref, lpreds_sub, cl_ref,
+                                     wdraws_ref = rep(1, length(cl_ref))) {
+      used <- which(!is.na(cl_ref))
+      cl <- cl_ref[used]
+      ilink_rows <- function(lpreds, dpar, rows, link) {
+        inv_link(lpreds[[dpar]][rows, , drop = FALSE], link)
+      }
+      kl <- latent_kl_count(
+        family_name,
+        mu_ref = ilink_rows(lpreds_ref, "mu", used, family$link),
+        p_ref = ilink_rows(lpreds_ref, dpars_pred, used, link_dpar),
+        mu_sub = ilink_rows(lpreds_sub, "mu", cl, family$link),
+        p_sub = ilink_rows(lpreds_sub, dpars_pred, cl, link_dpar),
+        shape = if (!is.null(shape_draws)) shape_draws[used, 1]
+      )
+      w <- wdraws_ref[used]
+      kl_cl <- rowsum(kl * w, cl, reorder = TRUE) /
+        as.vector(rowsum(w, cl, reorder = TRUE))
+      unname(kl_cl)
+    }
+  }
+  out
+}
+
+# The Kullback-Leibler divergence from a zero-inflated or hurdle count
+# distribution to another one with the same shape. The log ratio of the two
+# count parts is linear in the response, so the sum over the response values
+# needs only the probability of zero and the expected value of the count part.
+# @param family_name One of the families of latent_shared_dpar().
+# @param mu_ref,p_ref The expected values of the count part and the
+#   zero-inflation (or hurdle) probabilities of the first distribution
+#   (matrices).
+# @param mu_sub,p_sub The same for the second distribution (matrices of the
+#   same dimensions).
+# @param shape The shape of each row for the negative binomial families, or
+#   NULL.
+# @return A matrix of the divergences.
+latent_kl_count <- function(family_name, mu_ref, p_ref, mu_sub, p_sub,
+                            shape = NULL) {
+  # p * log(p / q) with the value 0 for p = 0
+  plogp <- function(p, q) {
+    ifelse(p > 0, p * (log(p) - log(q)), 0)
+  }
+  if (grepl("negbinomial$", family_name)) {
+    # log of the probability of zero of the count part
+    lp0_ref <- shape * (log(shape) - log(shape + mu_ref))
+    lp0_sub <- shape * (log(shape) - log(shape + mu_sub))
+    # the coefficient of the response in the log ratio
+    b <- log(mu_ref) - log(mu_sub) + log(shape + mu_sub) -
+      log(shape + mu_ref)
+  } else {
+    lp0_ref <- -mu_ref
+    lp0_sub <- -mu_sub
+    b <- log(mu_ref) - log(mu_sub)
+  }
+  a <- lp0_ref - lp0_sub
+  q0_ref <- -expm1(lp0_ref)
+  q0_sub <- -expm1(lp0_sub)
+  if (grepl("^hurdle", family_name)) {
+    out <- plogp(p_ref, p_sub) + plogp(1 - p_ref, 1 - p_sub) +
+      (1 - p_ref) * (a + b * mu_ref / q0_ref - log(q0_ref) + log(q0_sub))
+  } else {
+    pz_ref <- p_ref + (1 - p_ref) * exp(lp0_ref)
+    pz_sub <- p_sub + (1 - p_sub) * exp(lp0_sub)
+    out <- plogp(pz_ref, pz_sub) +
+      (1 - p_ref) * (q0_ref * (log1p(-p_ref) - log1p(-p_sub) + a) +
+                       b * mu_ref)
+  }
   out
 }

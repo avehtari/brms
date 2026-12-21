@@ -485,8 +485,11 @@ test_that("projpred accepts distributional parameters with only an intercept",
 
   # other distributional models give an error
   fits_distr <- list(
-    "zi ~ x1" = brm(bf(y_zinb ~ x1, zi ~ x1), data = dat,
+    "zi ~ x2" = brm(bf(y_zinb ~ x1, zi ~ x2), data = dat,
                     family = zero_inflated_negbinomial(), empty = TRUE),
+    "zi ~ x1 + offset(o)" = brm(bf(y_zinb ~ x1, zi ~ x1 + offset(o)),
+                                data = dat, empty = TRUE,
+                                family = zero_inflated_negbinomial()),
     "zi ~ 1 + offset(o)" = brm(bf(y_zinb ~ x1, zi ~ 1 + offset(o)),
                                data = dat, empty = TRUE,
                                family = zero_inflated_negbinomial()),
@@ -511,6 +514,58 @@ test_that("projpred accepts distributional parameters with only an intercept",
       "Projpred does not support distributional models.", fixed = TRUE,
       info = case
     )
+  }
+}))
+
+test_that(paste("projpred latent projection supports 'zi' and 'hu' with the",
+                "terms of 'mu'"), suppressWarnings({
+  set.seed(1234)
+  dat <- sim_latent_data()
+  N <- nrow(dat)
+  dat$y_zinb <- ifelse(runif(N) < plogis(-1 + dat$x2), 0, dat$y_nb)
+  dat$y_hp <- ifelse(runif(N) < plogis(dat$x3), 0, 1 + rpois(N, 2))
+  fits <- list(
+    zinb = brm(bf(y_zinb ~ x1 + x2 + x3, zi ~ x1 + x2 + x3), data = dat,
+               family = zero_inflated_negbinomial(), refresh = 0),
+    hurdle_poisson = brm(bf(y_hp ~ x1 + x2 + x3, hu ~ x3 + x2 + x1),
+                         data = dat, family = hurdle_poisson(), refresh = 0)
+  )
+  for (case in names(fits)) {
+    fit <- fits[[case]]
+    dpar <- brms:::latent_shared_dpar(family(fit)$family)
+    ref <- projpred::get_refmodel(fit, latent = TRUE)
+    expect_equal(ref$dpars, c("mu", dpar), info = case)
+    # with all draws, the functions give the brms results
+    lpreds <- list(mu = posterior_linpred(fit),
+                   posterior_linpred(fit, dpar = dpar))
+    names(lpreds)[2] <- dpar
+    cl_all <- seq_len(ndraws(fit))
+    expect_equivalent(ref$family$latent_ilink(lpreds, cl_ref = cl_all),
+                      posterior_epred(fit), info = case)
+    ll <- ref$family$latent_ll_oscale(
+      lpreds, dis = ref$dis, y_oscale = ref$y_oscale, cens = NULL,
+      cl_ref = cl_all
+    )
+    expect_equivalent(ll, log_lik(fit), info = case)
+    # the KL divergence is 0 for the reference model itself and positive
+    # for another model
+    kl_self <- ref$family$latent_kl_oscale(lpreds, lpreds, cl_ref = cl_all)
+    expect_equal(dim(kl_self), dim(lpreds$mu), info = case)
+    expect_true(all(abs(kl_self) < 1e-10), info = case)
+    lpreds_sub <- lapply(lpreds, function(lp) lp * 0 + rowMeans(lp))
+    kl_sub <- ref$family$latent_kl_oscale(lpreds, lpreds_sub, cl_ref = cl_all)
+    expect_true(all(kl_sub >= -1e-10) && mean(kl_sub) > 0, info = case)
+
+    vs <- projpred::varsel(ref, nterms_max = 3, verbose = FALSE)
+    expect_setequal(projpred::ranking(vs)$fulldata, c("x1", "x2", "x3"))
+    smry <- summary(vs, stats = "elpd")$perf_sub
+    expect_true(all(is.finite(smry$elpd)), info = case)
+    prj <- projpred::project(ref, predictor_terms = "x1", nclusters = 5)
+    pl <- projpred::proj_linpred(prj)
+    expect_named(pl$pred, c("mu", dpar), info = case)
+    ppd <- projpred::proj_predict(prj, nresample_clusters = 30)
+    expect_equal(dim(ppd), c(30, N), info = case)
+    expect_true(all(is.finite(ppd) & ppd >= 0), info = case)
   }
 }))
 

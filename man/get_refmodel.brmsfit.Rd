@@ -117,6 +117,16 @@ The \code{extract_model_data} function used internally by
   argument \code{dis}. The exception does not apply to the parameters
   \code{mu} of mixture models and \code{disc} of ordinal models.
 
+  With \code{latent = TRUE}, \pkg{projpred} also supports the families
+  \code{zero_inflated_poisson} and \code{zero_inflated_negbinomial} with a
+  formula for \code{zi}, and \code{hurdle_poisson} and
+  \code{hurdle_negbinomial} with a formula for \code{hu}, if this formula
+  has the same terms as the formula of \code{mu} and no offset. The
+  submodels then have the same terms for both parameters. The search uses
+  the Kullback-Leibler divergence of the response distributions, which
+  \pkg{brms} computes from the latent predictors of both parameters and the
+  draws of \code{shape}.
+
   With \code{latent = FALSE}, \pkg{projpred} ignores the addition terms
   \code{se}, \code{mi} (with argument \code{sdy}), \code{trunc},
   \code{cens}, and \code{rate}, and \pkg{brms} gives a warning. Models with
