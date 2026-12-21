@@ -560,11 +560,11 @@ test_that("projpred latent projection supports zi and hu with the terms of mu",
     expect_setequal(projpred::ranking(vs)$fulldata, c("x1", "x2", "x3"))
     smry <- summary(vs, stats = "elpd")$perf_sub
     expect_true(all(is.finite(smry$elpd)), info = case)
-    prj <- projpred::project(ref, predictor_terms = "x1", nclusters = 5)
+    prj <- projpred::project(ref, predictor_terms = "x1", ndraws = 20)
     pl <- projpred::proj_linpred(prj)
     expect_named(pl$pred, c("mu", dpar), info = case)
-    ppd <- projpred::proj_predict(prj, nresample_clusters = 30)
-    expect_equal(dim(ppd), c(30, N), info = case)
+    ppd <- projpred::proj_predict(prj)
+    expect_equal(dim(ppd), c(20, N), info = case)
     expect_true(all(is.finite(ppd) & ppd >= 0), info = case)
   }
 }))
