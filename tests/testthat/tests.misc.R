@@ -213,8 +213,10 @@ test_that("projpred helper gives the log likelihood of zero-inflated models", {
   ndraws <- 3
   y <- c(0, 0, 0, 2, 4, 1)
   nobs <- length(y)
-  # one column per observation (dzero_inflated_*() gives -Inf for y = 0 with
-  # zi = 0 and a mean of 1e8, so cell [2, 3] has a mean of 500)
+  # one column per observation, with the pattern c1, c2, c1', c1, c2, c1:
+  # c1' is c1 with a mean of 500 in place of 1e8 (cell [2, 3]), because
+  # dzero_inflated_poisson() gives -Inf (underflow) for y = 0 with zi = 0 and a
+  # mean of 1e8
   mu <- cbind(
     c(1e-300, 1e8, 2), c(0.5, 1e-300, 1e8), c(1e-300, 500, 2),
     c(1e-300, 1e8, 2), c(0.5, 1e-300, 1e8), c(1e-300, 1e8, 2)

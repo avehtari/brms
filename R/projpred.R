@@ -1177,7 +1177,9 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
 # The function works on the log scale of the parameters, so that it gives
 # finite values also for probabilities of 0 or 1 in double precision where the
 # divergence is finite, and Inf where it is infinite. This holds for latent
-# predictors of 'mu' between -700 and 700. For the zero-inflated families,
+# predictors of 'mu' between -700 and 700, and for the negative binomial
+# families only if 'mu / shape' does not overflow (with a latent predictor of
+# 700, the shape must be above about 6e-5). For the zero-inflated families,
 # rounding gives values down to about -3e-17 if the latent predictor of 'mu' of
 # the second distribution is below about -30.
 # @param family_name One of the families of latent_shared_dpar().
