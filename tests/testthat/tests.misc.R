@@ -174,19 +174,51 @@ test_that("projpred helper gives the KL divergence of zero-inflated models", {
     expect_equal(kl, kl_sum, tolerance = 1e-10, info = family)
     # finite values for probabilities of 0 or 1 and for small and large
     # means, and 0 for the same distribution
-    eta_edge <- matrix(c(-50, 50, 0, 1), 2)
-    zeta_edge <- matrix(c(40, -40, 40, -40), 2)
+    eta_edge <- matrix(c(-50, 50, 0, 1, 2, -2), 2)
+    zeta_edge <- matrix(c(40, -40, 40, -40, Inf, -Inf), 2)
     kl_edge <- brms:::latent_kl_count(
       family, eta_edge, zeta_edge, eta_edge, zeta_edge, link = "log",
       link_dpar = "logit", shape = c(1e8, 2)
     )
     expect_true(all(is.finite(kl_edge)), info = family)
-    expect_equal(kl_edge, matrix(0, 2, 2), info = family)
+    expect_equal(kl_edge, matrix(0, 2, 3), info = family)
     kl_edge2 <- brms:::latent_kl_count(
       family, eta_edge, zeta_edge, eta_edge + 1, -zeta_edge, link = "log",
       link_dpar = "logit", shape = c(1e8, 2)
     )
-    # (non-negative up to rounding)
-    expect_true(all(!is.na(kl_edge2) & kl_edge2 >= -1e-12), info = family)
+    expect_true(all(!is.na(kl_edge2) & kl_edge2 >= 0), info = family)
+  }
+})
+
+test_that("projpred helper gives the log likelihood of zero-inflated models", {
+  families <- c("zero_inflated_poisson", "zero_inflated_negbinomial",
+                "hurdle_poisson", "hurdle_negbinomial")
+  ndraws <- 3
+  y <- c(0, 0, 0, 2, 4, 1)
+  nobs <- length(y)
+  mu <- matrix(c(1e-300, 1e8, 2, 0.5, 1e-300, 1e8), ndraws, nobs)
+  # the probability as a matrix and as one value per draw
+  probs <- list(
+    matrix(c(0, 1, 0.3, 1, 0, 0.7, 0.5, 0, 1), ndraws, nobs),
+    c(0, 0.4, 1)
+  )
+  for (family in families) {
+    dpar_p <- brms:::latent_shared_dpar(family)
+    ll_fun <- get(paste0("log_lik_", family), asNamespace("brms"))
+    for (p in probs) {
+      prep <- structure(list(ndraws = ndraws, nobs = nobs), class = "brmsprep")
+      prep$family <- brmsfamily(family)
+      prep$data <- list(Y = y)
+      prep$dpars <- list(mu = mu)
+      if (grepl("negbinomial$", family)) {
+        prep$dpars$shape <- c(0.5, 2, 50)
+      }
+      prep$dpars[[dpar_p]] <- p
+      ll_obs <- do.call(cbind, lapply(seq_len(nobs), ll_fun, prep = prep))
+      ll <- brms:::latent_ll_count(family, prep)
+      expect_equal(ll, ll_obs, info = family)
+    }
+    prep$dpars[[dpar_p]] <- c(0.1, 0.2)
+    expect_error(brms:::latent_ll_count(family, prep))
   }
 })

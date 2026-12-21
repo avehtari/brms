@@ -1074,9 +1074,10 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
     if (!is.null(cens)) {
       prep_ll$data$cens <- prepare_cens(cens)
     }
-    if (is.null(cens) && length(latent_shared_dpar(family_name))) {
+    if (is.null(cens) && is.null(lb) && is.null(ub) &&
+        length(latent_shared_dpar(family_name))) {
       # one call for all observations, which gives the values of
-      # log_lik_fun() (see latent_ll_count())
+      # log_lik_fun() without censoring and truncation (see latent_ll_count())
       out <- latent_ll_count(family_name, prep_ll)
     } else {
       out <- lapply(seq_len(prep_ll$nobs), log_lik_fun, prep = prep_ll)
@@ -1172,7 +1173,8 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
 # count parts is linear in the response, so the sum over the response values
 # needs only the probability of zero and the expected value of the count part.
 # The function works on the log scale of the parameters, so that it gives
-# finite values also for probabilities of 0 or 1 in double precision.
+# finite values also for probabilities of 0 or 1 in double precision where the
+# divergence is finite, and Inf where it is infinite.
 # @param family_name One of the families of latent_shared_dpar().
 # @param eta_ref,zeta_ref The latent predictors of 'mu' and of the
 #   zero-inflation (or hurdle) probability of the first distribution
@@ -1204,8 +1206,7 @@ latent_kl_parts <- function(eta, zeta, link, link_dpar) {
   lmu <- if (link == "log") eta else log(inv_link(eta, link))
   if (link_dpar == "logit") {
     lp <- plogis(zeta, log.p = TRUE)
-    # log(1 - p) = log(p) - logit(p)
-    l1p <- lp - zeta
+    l1p <- plogis(zeta, lower.tail = FALSE, log.p = TRUE)
   } else {
     p <- inv_link(zeta, link_dpar)
     lp <- log(p)
@@ -1259,8 +1260,9 @@ latent_kl_count_parts <- function(family_name, ref, sub, shape = NULL) {
 
 # The log likelihood of a family of latent_shared_dpar() for all draws and
 # observations of a brmsprep object of latent_oscale_funs(), without
-# censoring: the values of log_lik_<family>(), from one call of the density
-# function of the family instead of one call per observation.
+# censoring and truncation: the values of log_lik_<family>() for such models,
+# from one call of the density function of the family instead of one call per
+# observation.
 # @param family_name One of the families of latent_shared_dpar().
 # @param prep A brmsprep object with elements 'dpars', 'data$Y', 'ndraws' and
 #   'nobs'.
@@ -1270,7 +1272,10 @@ latent_ll_count <- function(family_name, prep) {
   nobs <- prep$nobs
   # the values of each draw and observation, as a vector (a dpar without
   # predictors has one value per draw)
-  as_vec <- function(x) as.vector(matrix(x, nrow = ndraws, ncol = nobs))
+  as_vec <- function(x) {
+    stopifnot(length(x) %in% c(1L, ndraws, ndraws * nobs))
+    as.vector(matrix(x, nrow = ndraws, ncol = nobs))
+  }
   dpar_p <- latent_shared_dpar(family_name)
   args <- list(x = rep(prep$data$Y, each = ndraws))
   mean_name <- if (grepl("poisson$", family_name)) "lambda" else "mu"
