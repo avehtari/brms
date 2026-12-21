@@ -187,6 +187,12 @@ test_that("projpred helper gives the KL divergence of zero-inflated models", {
       link_dpar = "logit", shape = c(1e8, 2)
     )
     expect_true(all(!is.na(kl_edge2) & kl_edge2 >= 0), info = family)
+    expect_true(all(is.finite(kl_edge2[, 1:2])), info = family)
+    # p = 1 against p = 0 is infinite for hurdle models, and the mean of the
+    # second distribution for zero-inflated models (all mass is at zero)
+    kl_p01 <- if (grepl("^hurdle", family)) Inf else exp(eta_edge[1, 3] + 1)
+    expect_equal(kl_edge2[, 3], c(kl_p01, Inf), tolerance = 1e-6,
+                 info = family)
   }
 })
 
@@ -202,23 +208,33 @@ test_that("projpred helper gives the log likelihood of zero-inflated models", {
     matrix(c(0, 1, 0.3, 1, 0, 0.7, 0.5, 0, 1), ndraws, nobs),
     c(0, 0.4, 1)
   )
+  # no NaN and no +Inf (-Inf is correct where the probability is 0)
+  is_valid <- function(x) !anyNA(x) && all(x < Inf)
   for (family in families) {
     dpar_p <- brms:::latent_shared_dpar(family)
     ll_fun <- get(paste0("log_lik_", family), asNamespace("brms"))
+    mu_fam <- mu
+    if (grepl("^hurdle", family)) {
+      # dhurdle_*() is not exact for positive responses with a small 'mu'
+      mu_fam[rep(y > 0, each = ndraws) & mu < 1e-6] <- 1e-6
+    }
     for (p in probs) {
       prep <- structure(list(ndraws = ndraws, nobs = nobs), class = "brmsprep")
       prep$family <- brmsfamily(family)
       prep$data <- list(Y = y)
-      prep$dpars <- list(mu = mu)
+      prep$dpars <- list(mu = mu_fam)
       if (grepl("negbinomial$", family)) {
         prep$dpars$shape <- c(0.5, 2, 50)
       }
       prep$dpars[[dpar_p]] <- p
       ll_obs <- do.call(cbind, lapply(seq_len(nobs), ll_fun, prep = prep))
       ll <- brms:::latent_ll_count(family, prep)
+      expect_true(is_valid(ll_obs), info = family)
+      expect_true(is_valid(ll), info = family)
       expect_equal(ll, ll_obs, info = family)
     }
     prep$dpars[[dpar_p]] <- c(0.1, 0.2)
-    expect_error(brms:::latent_ll_count(family, prep))
+    expect_error(brms:::latent_ll_count(family, prep),
+                 "length(x) %in% c(1L, ndraws, ndraws * nobs)", fixed = TRUE)
   }
 })

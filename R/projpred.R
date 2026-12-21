@@ -1078,6 +1078,8 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
         length(latent_shared_dpar(family_name))) {
       # one call for all observations, which gives the values of
       # log_lik_fun() without censoring and truncation (see latent_ll_count())
+      # (latent_oscale_unsupported() rejects truncation for these families, so
+      # the checks of 'lb' and 'ub' only protect against a later change)
       out <- latent_ll_count(family_name, prep_ll)
     } else {
       out <- lapply(seq_len(prep_ll$nobs), log_lik_fun, prep = prep_ll)
@@ -1174,7 +1176,9 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
 # needs only the probability of zero and the expected value of the count part.
 # The function works on the log scale of the parameters, so that it gives
 # finite values also for probabilities of 0 or 1 in double precision where the
-# divergence is finite, and Inf where it is infinite.
+# divergence is finite, and Inf where it is infinite. This holds for latent
+# predictors of 'mu' between about -30 and 30, and for the negative binomial
+# families only if 'mu' is far below 1e16 times the shape.
 # @param family_name One of the families of latent_shared_dpar().
 # @param eta_ref,zeta_ref The latent predictors of 'mu' and of the
 #   zero-inflation (or hurdle) probability of the first distribution
@@ -1273,6 +1277,7 @@ latent_ll_count <- function(family_name, prep) {
   # the values of each draw and observation, as a vector (a dpar without
   # predictors has one value per draw)
   as_vec <- function(x) {
+    # a vector with one value per observation is not expected
     stopifnot(length(x) %in% c(1L, ndraws, ndraws * nobs))
     as.vector(matrix(x, nrow = ndraws, ncol = nobs))
   }
