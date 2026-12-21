@@ -1077,9 +1077,9 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
     if (is.null(cens) && is.null(lb) && is.null(ub) &&
         length(latent_shared_dpar(family_name))) {
       # one call for all observations, which gives the values of
-      # log_lik_fun() without censoring and truncation (see latent_ll_count())
-      # (latent_oscale_unsupported() rejects truncation for these families, so
-      # the checks of 'lb' and 'ub' only protect against a later change)
+      # log_lik_fun() without censoring and truncation (see latent_ll_count()),
+      # and 'lb' and 'ub' are NULL here because latent_oscale_unsupported()
+      # rejects truncation for these families
       out <- latent_ll_count(family_name, prep_ll)
     } else {
       out <- lapply(seq_len(prep_ll$nobs), log_lik_fun, prep = prep_ll)
@@ -1177,8 +1177,9 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
 # The function works on the log scale of the parameters, so that it gives
 # finite values also for probabilities of 0 or 1 in double precision where the
 # divergence is finite, and Inf where it is infinite. This holds for latent
-# predictors of 'mu' between about -30 and 30, and for the negative binomial
-# families only if 'mu' is far below 1e16 times the shape.
+# predictors of 'mu' between -700 and 700. For the zero-inflated families,
+# rounding gives values down to about -3e-17 if the latent predictor of 'mu' of
+# the second distribution is below about -30.
 # @param family_name One of the families of latent_shared_dpar().
 # @param eta_ref,zeta_ref The latent predictors of 'mu' and of the
 #   zero-inflation (or hurdle) probability of the first distribution
@@ -1234,8 +1235,16 @@ latent_kl_count_parts <- function(family_name, ref, sub, shape = NULL) {
     # log of the probability of zero of the count part
     lp0_ref <- -shape * log1p(mu_ref / shape)
     lp0_sub <- -shape * log1p(mu_sub / shape)
+    # log(mu / (mu + shape)), with a form for each side of 'shape' that has
+    # no cancellation
+    log_ratio <- function(x) {
+      out <- x$lmu - log(shape) - log1p(x$mu / shape)
+      large <- x$mu >= shape
+      out[large] <- -log1p((shape / x$mu)[large])
+      out
+    }
     # the coefficient of the response in the log ratio of the count parts
-    b <- ref$lmu - sub$lmu + log1p((mu_sub - mu_ref) / (shape + mu_ref))
+    b <- log_ratio(ref) - log_ratio(sub)
   } else {
     lp0_ref <- -mu_ref
     lp0_sub <- -mu_sub
@@ -1277,7 +1286,8 @@ latent_ll_count <- function(family_name, prep) {
   # the values of each draw and observation, as a vector (a dpar without
   # predictors has one value per draw)
   as_vec <- function(x) {
-    # a vector with one value per observation is not expected
+    # a vector with one value per observation is not supported (it is not
+    # different from a vector with one value per draw if 'ndraws' is 'nobs')
     stopifnot(length(x) %in% c(1L, ndraws, ndraws * nobs))
     as.vector(matrix(x, nrow = ndraws, ncol = nobs))
   }

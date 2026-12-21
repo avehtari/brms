@@ -188,11 +188,22 @@ test_that("projpred helper gives the KL divergence of zero-inflated models", {
     )
     expect_true(all(!is.na(kl_edge2) & kl_edge2 >= 0), info = family)
     expect_true(all(is.finite(kl_edge2[, 1:2])), info = family)
-    # p = 1 against p = 0 is infinite for hurdle models, and the mean of the
-    # second distribution for zero-inflated models (all mass is at zero)
-    kl_p01 <- if (grepl("^hurdle", family)) Inf else exp(eta_edge[1, 3] + 1)
-    expect_equal(kl_edge2[, 3], c(kl_p01, Inf), tolerance = 1e-6,
+    # p = 1 against p = 0 is infinite for hurdle models, and -log of the
+    # probability of zero of the second distribution for zero-inflated models
+    mu_sub <- exp(eta_edge[1, 3] + 1)
+    kl_p01 <- switch(family,
+      zero_inflated_poisson = mu_sub,
+      zero_inflated_negbinomial = 1e8 * log1p(mu_sub / 1e8),
+      Inf
+    )
+    expect_equal(kl_edge2[, 3], c(kl_p01, Inf), tolerance = 1e-12,
                  info = family)
+    if (grepl("negbinomial$", family)) {
+      # means exp(50) and exp(51) with shape 2: the sum over the response
+      # values gives 40 + 2 / e up to an error below 1e-15
+      expect_equal(kl_edge2[2, 1], 40 + 2 / exp(1), tolerance = 1e-12,
+                   info = family)
+    }
   }
 })
 
@@ -202,23 +213,37 @@ test_that("projpred helper gives the log likelihood of zero-inflated models", {
   ndraws <- 3
   y <- c(0, 0, 0, 2, 4, 1)
   nobs <- length(y)
-  mu <- matrix(c(1e-300, 1e8, 2, 0.5, 1e-300, 1e8), ndraws, nobs)
+  # one column per observation (dzero_inflated_*() gives -Inf for y = 0 with
+  # zi = 0 and a mean of 1e8, so cell [2, 3] has a mean of 500)
+  mu <- cbind(
+    c(1e-300, 1e8, 2), c(0.5, 1e-300, 1e8), c(1e-300, 500, 2),
+    c(1e-300, 1e8, 2), c(0.5, 1e-300, 1e8), c(1e-300, 1e8, 2)
+  )
   # the probability as a matrix and as one value per draw
   probs <- list(
     matrix(c(0, 1, 0.3, 1, 0, 0.7, 0.5, 0, 1), ndraws, nobs),
     c(0, 0.4, 1)
   )
-  # no NaN and no +Inf (-Inf is correct where the probability is 0)
+  y_all <- matrix(y, ndraws, nobs, byrow = TRUE)
+  # no NaN and no +Inf
   is_valid <- function(x) !anyNA(x) && all(x < Inf)
   for (family in families) {
     dpar_p <- brms:::latent_shared_dpar(family)
     ll_fun <- get(paste0("log_lik_", family), asNamespace("brms"))
+    is_hurdle <- grepl("^hurdle", family)
     mu_fam <- mu
-    if (grepl("^hurdle", family)) {
-      # dhurdle_*() is not exact for positive responses with a small 'mu'
-      mu_fam[rep(y > 0, each = ndraws) & mu < 1e-6] <- 1e-6
+    if (is_hurdle) {
+      # dhurdle_*() gives +Inf or NaN for positive responses with 'mu' below
+      # about 1e-16, so the hurdle families have a tiny 'mu' only where y = 0
+      mu_fam[y_all > 0 & mu < 1e-6] <- 1e-6
     }
     for (p in probs) {
+      # the cells with a likelihood of 0
+      p_all <- matrix(p, ndraws, nobs)
+      ll_zero <- p_all == 1 & y_all > 0
+      if (is_hurdle) {
+        ll_zero <- ll_zero | (p_all == 0 & y_all == 0)
+      }
       prep <- structure(list(ndraws = ndraws, nobs = nobs), class = "brmsprep")
       prep$family <- brmsfamily(family)
       prep$data <- list(Y = y)
@@ -231,10 +256,12 @@ test_that("projpred helper gives the log likelihood of zero-inflated models", {
       ll <- brms:::latent_ll_count(family, prep)
       expect_true(is_valid(ll_obs), info = family)
       expect_true(is_valid(ll), info = family)
+      expect_identical(ll_obs == -Inf, ll_zero, info = family)
+      expect_identical(ll == -Inf, ll_zero, info = family)
       expect_equal(ll, ll_obs, info = family)
     }
     prep$dpars[[dpar_p]] <- c(0.1, 0.2)
-    expect_error(brms:::latent_ll_count(family, prep),
-                 "length(x) %in% c(1L, ndraws, ndraws * nobs)", fixed = TRUE)
+    expect_error(brms:::latent_ll_count(family, prep), "length(x) %in%",
+                 fixed = TRUE)
   }
 })
