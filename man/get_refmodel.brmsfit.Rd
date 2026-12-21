@@ -107,25 +107,31 @@ The \code{extract_model_data} function used internally by
   all of \code{latent_ilink}, \code{latent_ll_oscale}, and
   \code{latent_ppd_oscale}.
 
-  \pkg{projpred} does not support distributional models. An exception is a
-  distributional parameter with only an intercept in its formula, for
-  example \code{zi ~ 1}. \pkg{projpred} selects no terms for this
-  parameter. The response-scale functions of \pkg{brms} use its draws in
-  the same way as the draws of a parameter without a formula. For
-  \code{sigma} of \code{gaussian} and \code{lognormal} models and for
-  \code{shape} of \code{Gamma} models, its draws are the default of
-  argument \code{dis}. The exception does not apply to the parameters
-  \code{mu} of mixture models and \code{disc} of ordinal models.
+  \pkg{projpred} does not support distributional models, with two
+  exceptions. The first exception is a distributional parameter with only
+  an intercept in its formula, for example \code{zi ~ 1}. \pkg{projpred}
+  selects no terms for this parameter. The response-scale functions of
+  \pkg{brms} use its draws in the same way as the draws of a parameter
+  without a formula. For \code{sigma} of \code{gaussian} and
+  \code{lognormal} models and for \code{shape} of \code{Gamma} models, its
+  draws are the default of argument \code{dis}. This exception does not
+  apply to the parameters \code{mu} of mixture models and \code{disc} of
+  ordinal models.
 
-  With \code{latent = TRUE}, \pkg{projpred} also supports the families
+  The second exception needs \code{latent = TRUE}: the families
   \code{zero_inflated_poisson} and \code{zero_inflated_negbinomial} with a
   formula for \code{zi}, and \code{hurdle_poisson} and
-  \code{hurdle_negbinomial} with a formula for \code{hu}, if this formula
-  has the same terms as the formula of \code{mu} and no offset. The
-  submodels then have the same terms for both parameters. The search uses
-  the Kullback-Leibler divergence of the response distributions, which
-  \pkg{brms} computes from the latent predictors of both parameters and the
-  draws of \code{shape}.
+  \code{hurdle_negbinomial} with a formula for \code{hu}. This formula must
+  have the same terms as the formula of \code{mu}, written in the same way
+  (the order of the terms and of the variables of an interaction can
+  differ), and no offset. The submodels then have the same terms for both
+  parameters. The search uses the Kullback-Leibler divergence of the
+  response distributions. \pkg{brms} computes it from the latent predictors
+  of both parameters, with the \code{shape} of each posterior draw for the
+  negative binomial families, and without the censoring. The addition term
+  \code{trunc} is not supported in this case. For the functions of
+  \pkg{projpred} that do not support this case, see argument \code{dpars}
+  of \code{\link[projpred:init_refmodel]{init_refmodel}}.
 
   With \code{latent = FALSE}, \pkg{projpred} ignores the addition terms
   \code{se}, \code{mi} (with argument \code{sdy}), \code{trunc},

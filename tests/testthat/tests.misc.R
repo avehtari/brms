@@ -111,3 +111,81 @@ test_that("projpred helper names the columns of 'data_oscale'", {
            "n_trials_e + n_trials_f + n_trials_g + n_trials_h)")
   )
 })
+
+test_that("projpred helper compares the terms of 'mu' and 'zi'", {
+  shared <- function(f) {
+    bterms <- brmsterms(bf(f, family = zero_inflated_negbinomial()))
+    brms:::has_shared_terms(bterms$dpars$mu, bterms$dpars$zi)
+  }
+  expect_true(shared(bf(y ~ x1 + mo(x2) + (1 | g),
+                        zi ~ (1 | g) + mo(x2) + x1)))
+  expect_true(shared(bf(y ~ x1 * x2, zi ~ x2 * x1)))
+  expect_true(shared(bf(y ~ x1 + offset(o), zi ~ x1)))
+  expect_false(shared(bf(y ~ x1 + x2, zi ~ x1)))
+  expect_false(shared(bf(y ~ x1, zi ~ x1 + offset(o))))
+  expect_false(shared(bf(y ~ 0 + x1, zi ~ x1)))
+  expect_false(shared(bf(y ~ x1 + (1 | p | g), zi ~ x1 + (1 | g))))
+})
+
+test_that("projpred helper gives the KL divergence of zero-inflated models", {
+  # the log density of the families
+  lpmf <- function(family, y, mu, p, shape) {
+    count <- if (grepl("negbinomial$", family)) {
+      dnbinom(y, size = shape, mu = mu, log = TRUE)
+    } else {
+      dpois(y, mu, log = TRUE)
+    }
+    count0 <- if (grepl("negbinomial$", family)) {
+      dnbinom(0, size = shape, mu = mu, log = TRUE)
+    } else {
+      -mu
+    }
+    if (grepl("^hurdle", family)) {
+      ifelse(y == 0, log(p), log1p(-p) + count - log(-expm1(count0)))
+    } else {
+      ifelse(y == 0, log(p + (1 - p) * exp(count0)), log1p(-p) + count)
+    }
+  }
+  families <- c("zero_inflated_poisson", "zero_inflated_negbinomial",
+                "hurdle_poisson", "hurdle_negbinomial")
+  set.seed(1234)
+  for (family in families) {
+    eta_ref <- matrix(rnorm(6, 1), 2)
+    eta_sub <- matrix(rnorm(6, 1), 2)
+    zeta_ref <- matrix(rnorm(6), 2)
+    zeta_sub <- matrix(rnorm(6), 2)
+    shape <- c(0.7, 3)
+    kl <- brms:::latent_kl_count(
+      family, eta_ref, zeta_ref, eta_sub, zeta_sub, link = "log",
+      link_dpar = "logit", shape = shape
+    )
+    # the sum over the response values
+    kl_sum <- kl * NA
+    for (s in 1:2) {
+      for (i in 1:3) {
+        y <- 0:5000
+        lr <- lpmf(family, y, exp(eta_ref[s, i]), plogis(zeta_ref[s, i]),
+                   shape[s])
+        ls <- lpmf(family, y, exp(eta_sub[s, i]), plogis(zeta_sub[s, i]),
+                   shape[s])
+        kl_sum[s, i] <- sum(exp(lr) * (lr - ls))
+      }
+    }
+    expect_equal(kl, kl_sum, tolerance = 1e-10, info = family)
+    # finite values for probabilities of 0 or 1 and for small and large
+    # means, and 0 for the same distribution
+    eta_edge <- matrix(c(-50, 50, 0, 1), 2)
+    zeta_edge <- matrix(c(40, -40, 40, -40), 2)
+    kl_edge <- brms:::latent_kl_count(
+      family, eta_edge, zeta_edge, eta_edge, zeta_edge, link = "log",
+      link_dpar = "logit", shape = c(1e8, 2)
+    )
+    expect_true(all(is.finite(kl_edge)), info = family)
+    expect_equal(kl_edge, matrix(0, 2, 2), info = family)
+    kl_edge2 <- brms:::latent_kl_count(
+      family, eta_edge, zeta_edge, eta_edge + 1, -zeta_edge, link = "log",
+      link_dpar = "logit", shape = c(1e8, 2)
+    )
+    expect_true(all(!is.na(kl_edge2) & kl_edge2 >= 0), info = family)
+  }
+})

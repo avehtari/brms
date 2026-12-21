@@ -68,25 +68,31 @@
 #'   all of \code{latent_ilink}, \code{latent_ll_oscale}, and
 #'   \code{latent_ppd_oscale}.
 #'
-#'   \pkg{projpred} does not support distributional models. An exception is a
-#'   distributional parameter with only an intercept in its formula, for
-#'   example \code{zi ~ 1}. \pkg{projpred} selects no terms for this
-#'   parameter. The response-scale functions of \pkg{brms} use its draws in
-#'   the same way as the draws of a parameter without a formula. For
-#'   \code{sigma} of \code{gaussian} and \code{lognormal} models and for
-#'   \code{shape} of \code{Gamma} models, its draws are the default of
-#'   argument \code{dis}. The exception does not apply to the parameters
-#'   \code{mu} of mixture models and \code{disc} of ordinal models.
+#'   \pkg{projpred} does not support distributional models, with two
+#'   exceptions. The first exception is a distributional parameter with only
+#'   an intercept in its formula, for example \code{zi ~ 1}. \pkg{projpred}
+#'   selects no terms for this parameter. The response-scale functions of
+#'   \pkg{brms} use its draws in the same way as the draws of a parameter
+#'   without a formula. For \code{sigma} of \code{gaussian} and
+#'   \code{lognormal} models and for \code{shape} of \code{Gamma} models, its
+#'   draws are the default of argument \code{dis}. This exception does not
+#'   apply to the parameters \code{mu} of mixture models and \code{disc} of
+#'   ordinal models.
 #'
-#'   With \code{latent = TRUE}, \pkg{projpred} also supports the families
+#'   The second exception needs \code{latent = TRUE}: the families
 #'   \code{zero_inflated_poisson} and \code{zero_inflated_negbinomial} with a
 #'   formula for \code{zi}, and \code{hurdle_poisson} and
-#'   \code{hurdle_negbinomial} with a formula for \code{hu}, if this formula
-#'   has the same terms as the formula of \code{mu} and no offset. The
-#'   submodels then have the same terms for both parameters. The search uses
-#'   the Kullback-Leibler divergence of the response distributions, which
-#'   \pkg{brms} computes from the latent predictors of both parameters and the
-#'   draws of \code{shape}.
+#'   \code{hurdle_negbinomial} with a formula for \code{hu}. This formula must
+#'   have the same terms as the formula of \code{mu}, written in the same way
+#'   (the order of the terms and of the variables of an interaction can
+#'   differ), and no offset. The submodels then have the same terms for both
+#'   parameters. The search uses the Kullback-Leibler divergence of the
+#'   response distributions. \pkg{brms} computes it from the latent predictors
+#'   of both parameters, with the \code{shape} of each posterior draw for the
+#'   negative binomial families, and without the censoring. The addition term
+#'   \code{trunc} is not supported in this case. For the functions of
+#'   \pkg{projpred} that do not support this case, see argument \code{dpars}
+#'   of \code{\link[projpred:init_refmodel]{init_refmodel}}.
 #'
 #'   With \code{latent = FALSE}, \pkg{projpred} ignores the addition terms
 #'   \code{se}, \code{mi} (with argument \code{sdy}), \code{trunc},
@@ -179,7 +185,11 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
         has_shared_terms(bterms$dpars$mu, bterms$dpars[[dp]])
       }))
     if (length(dpars_pred) && !shared) {
-      stop2("Projpred does not support distributional models.")
+      dpar_shared <- latent_shared_dpar(family_name)
+      stop2("Projpred does not support distributional models.",
+            str_if(length(dpar_shared),
+                   paste0(" An exception is a formula of '", dpar_shared,
+                          "' with the terms of 'mu' and 'latent = TRUE'.")))
     }
     if (length(dpars_pred) &&
         !"dpars" %in% names(formals(projpred::init_refmodel))) {
@@ -194,8 +204,8 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
     stop2("Projpred does not support non-linear models.")
   }
   # get_effect() checks the terms of all dpars: if conv_cats_dpars(family),
-  # the dpars are 'mu<category>' (no 'mu'); other dpars stopped above or have
-  # only an intercept
+  # the dpars are 'mu<category>' (no 'mu'); other dpars stopped above, have
+  # only an intercept, or have the terms of 'mu' (see has_shared_terms())
   not_ok_term_types <- setdiff(
     all_term_types(), c("fe", "re", "offset", "sm", "sp")
   )
@@ -253,6 +263,24 @@ get_refmodel.brmsfit <- function(object, newdata = NULL, resp = NULL,
                      "latent_epred", "latent_y_unqs", "latent_oscale_vars",
                      "latent_kl_oscale")
     user_oscale <- any(oscale_args %in% names(list(...)))
+    if (length(dpars_pred)) {
+      # the response-scale functions must take the latent predictors of all
+      # predicted dpars, so brms needs functions for the whole model
+      dpar_funs <- c("latent_ilink", "latent_ll_oscale", "latent_ppd_oscale",
+                     "latent_kl_oscale")
+      if (user_oscale && !all(dpar_funs %in% names(list(...)))) {
+        stop2("Projpred needs all of ", collapse_comma(dpar_funs), " for a ",
+              "formula of '", dpars_pred, "' if you pass some of the ",
+              "response-scale functions (see ?projpred::extend_family).")
+      }
+      unsupported <- latent_oscale_unsupported(
+        family_name, bterms, data = object$data
+      )
+      if (!user_oscale && !is.null(unsupported)) {
+        stop2("Projpred does not support a formula of '", dpars_pred,
+              "' with ", unsupported, ".")
+      }
+    }
     # the latent projection of projpred does not support observation weights
     mdata <- .extract_model_data(object, resp = resp, extract_y = FALSE)
     # binomial models with one trial per observation and without 'cens' and
@@ -697,7 +725,18 @@ has_shared_terms <- function(bterms_mu, bterms_dpar) {
   }
   terms_mu <- terms(bterms_mu$formula)
   terms_dpar <- terms(bterms_dpar$formula)
-  setequal(attr(terms_mu, "term.labels"), attr(terms_dpar, "term.labels")) &&
+  # each term as the sorted names of its variables, so that the order of the
+  # variables of an interaction does not matter
+  term_keys <- function(trms) {
+    fac <- attr(trms, "factors")
+    if (!length(fac)) {
+      return(character(0))
+    }
+    apply(fac, 2, function(col) {
+      paste(sort(rownames(fac)[col > 0]), collapse = ":")
+    })
+  }
+  setequal(term_keys(terms_mu), term_keys(terms_dpar)) &&
     attr(terms_mu, "intercept") == attr(terms_dpar, "intercept") &&
     is.null(attr(terms_dpar, "offset"))
 }
@@ -1053,9 +1092,8 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
     attr(latent_ll_oscale, "trunc_bounds") <- list(lb = lb, ub = ub)
   }
   # predictions do not take censoring into account
-  latent_ppd_oscale <- function(ilpreds_resamp, dis_resamp,
-                                wobs = rep(1, ncol(ilpreds_resamp)), cl_ref,
-                                wdraws_ref = rep(1, length(cl_ref)),
+  latent_ppd_oscale <- function(ilpreds_resamp, dis_resamp, wobs = NULL,
+                                cl_ref, wdraws_ref = rep(1, length(cl_ref)),
                                 idxs_prjdraws, data_oscale = NULL) {
     prep_pp <- latent_prep(
       ilpreds_resamp, dis_resamp, cl_ref = cl_ref, wdraws_ref = wdraws_ref,
@@ -1101,15 +1139,13 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
                                      wdraws_ref = rep(1, length(cl_ref))) {
       used <- which(!is.na(cl_ref))
       cl <- cl_ref[used]
-      ilink_rows <- function(lpreds, dpar, rows, link) {
-        inv_link(lpreds[[dpar]][rows, , drop = FALSE], link)
-      }
       kl <- latent_kl_count(
         family_name,
-        mu_ref = ilink_rows(lpreds_ref, "mu", used, family$link),
-        p_ref = ilink_rows(lpreds_ref, dpars_pred, used, link_dpar),
-        mu_sub = ilink_rows(lpreds_sub, "mu", cl, family$link),
-        p_sub = ilink_rows(lpreds_sub, dpars_pred, cl, link_dpar),
+        eta_ref = lpreds_ref$mu[used, , drop = FALSE],
+        zeta_ref = lpreds_ref[[dpars_pred]][used, , drop = FALSE],
+        eta_sub = lpreds_sub$mu[cl, , drop = FALSE],
+        zeta_sub = lpreds_sub[[dpars_pred]][cl, , drop = FALSE],
+        link = family$link, link_dpar = link_dpar,
         shape = if (!is.null(shape_draws)) shape_draws[used, 1]
       )
       w <- wdraws_ref[used]
@@ -1125,45 +1161,68 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
 # distribution to another one with the same shape. The log ratio of the two
 # count parts is linear in the response, so the sum over the response values
 # needs only the probability of zero and the expected value of the count part.
+# The function works on the log scale of the parameters, so that it gives
+# finite values also for probabilities of 0 or 1 in double precision.
 # @param family_name One of the families of latent_shared_dpar().
-# @param mu_ref,p_ref The expected values of the count part and the
-#   zero-inflation (or hurdle) probabilities of the first distribution
+# @param eta_ref,zeta_ref The latent predictors of 'mu' and of the
+#   zero-inflation (or hurdle) probability of the first distribution
 #   (matrices).
-# @param mu_sub,p_sub The same for the second distribution (matrices of the
-#   same dimensions).
+# @param eta_sub,zeta_sub The same for the second distribution (matrices of
+#   the same dimensions).
+# @param link,link_dpar The links of 'mu' and of the probability.
 # @param shape The shape of each row for the negative binomial families, or
 #   NULL.
 # @return A matrix of the divergences.
-latent_kl_count <- function(family_name, mu_ref, p_ref, mu_sub, p_sub,
-                            shape = NULL) {
-  # p * log(p / q) with the value 0 for p = 0
-  plogp <- function(p, q) {
-    ifelse(p > 0, p * (log(p) - log(q)), 0)
+latent_kl_count <- function(family_name, eta_ref, zeta_ref, eta_sub, zeta_sub,
+                            link, link_dpar, shape = NULL) {
+  log_mu <- function(eta) {
+    if (link == "log") eta else log(inv_link(eta, link))
   }
+  # the log of the probability or of its complement
+  log_p <- function(zeta, complement = FALSE) {
+    if (link_dpar == "logit") {
+      return(plogis(zeta, lower.tail = !complement, log.p = TRUE))
+    }
+    p <- inv_link(zeta, link_dpar)
+    if (complement) log1p(-p) else log(p)
+  }
+  # exp(lx) * (lx - ly) with the value 0 where exp(lx) is 0
+  xlogr <- function(lx, ly) {
+    ifelse(lx == -Inf, 0, exp(lx) * (lx - ly))
+  }
+  lmu_ref <- log_mu(eta_ref)
+  lmu_sub <- log_mu(eta_sub)
+  mu_ref <- exp(lmu_ref)
+  mu_sub <- exp(lmu_sub)
   if (grepl("negbinomial$", family_name)) {
     # log of the probability of zero of the count part
-    lp0_ref <- shape * (log(shape) - log(shape + mu_ref))
-    lp0_sub <- shape * (log(shape) - log(shape + mu_sub))
-    # the coefficient of the response in the log ratio
-    b <- log(mu_ref) - log(mu_sub) + log(shape + mu_sub) -
-      log(shape + mu_ref)
+    lp0_ref <- -shape * log1p(mu_ref / shape)
+    lp0_sub <- -shape * log1p(mu_sub / shape)
+    # the coefficient of the response in the log ratio of the count parts
+    b <- lmu_ref - lmu_sub + log1p((mu_sub - mu_ref) / (shape + mu_ref))
   } else {
     lp0_ref <- -mu_ref
     lp0_sub <- -mu_sub
-    b <- log(mu_ref) - log(mu_sub)
+    b <- lmu_ref - lmu_sub
   }
   a <- lp0_ref - lp0_sub
   q0_ref <- -expm1(lp0_ref)
-  q0_sub <- -expm1(lp0_sub)
+  lp_ref <- log_p(zeta_ref)
+  lp_sub <- log_p(zeta_sub)
+  l1p_ref <- log_p(zeta_ref, complement = TRUE)
+  l1p_sub <- log_p(zeta_sub, complement = TRUE)
   if (grepl("^hurdle", family_name)) {
-    out <- plogp(p_ref, p_sub) + plogp(1 - p_ref, 1 - p_sub) +
-      (1 - p_ref) * (a + b * mu_ref / q0_ref - log(q0_ref) + log(q0_sub))
+    # the expected value of a positive count (1 in the limit mu -> 0)
+    mu_pos <- ifelse(q0_ref > 0, mu_ref / q0_ref, 1)
+    count_kl <- a + b * mu_pos - log(q0_ref) + log(-expm1(lp0_sub))
+    zero_kl <- xlogr(lp_ref, lp_sub) + xlogr(l1p_ref, l1p_sub)
   } else {
-    pz_ref <- p_ref + (1 - p_ref) * exp(lp0_ref)
-    pz_sub <- p_sub + (1 - p_sub) * exp(lp0_sub)
-    out <- plogp(pz_ref, pz_sub) +
-      (1 - p_ref) * (q0_ref * (log1p(-p_ref) - log1p(-p_sub) + a) +
-                       b * mu_ref)
+    # the log of the probability of zero
+    lse <- function(x, y) pmax(x, y) + log1p(exp(-abs(x - y)))
+    lpz_ref <- lse(lp_ref, l1p_ref + lp0_ref)
+    lpz_sub <- lse(lp_sub, l1p_sub + lp0_sub)
+    count_kl <- q0_ref * (l1p_ref - l1p_sub + a) + b * mu_ref
+    zero_kl <- xlogr(lpz_ref, lpz_sub)
   }
-  out
+  zero_kl + ifelse(l1p_ref == -Inf, 0, exp(l1p_ref) * count_kl)
 }

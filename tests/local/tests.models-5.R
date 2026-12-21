@@ -524,11 +524,16 @@ test_that("projpred latent projection supports zi and hu with the terms of mu",
   N <- nrow(dat)
   dat$y_zinb <- ifelse(runif(N) < plogis(-1 + dat$x2), 0, dat$y_nb)
   dat$y_hp <- ifelse(runif(N) < plogis(dat$x3), 0, 1 + rpois(N, 2))
+  dat$y_hnb <- ifelse(runif(N) < plogis(dat$x3), 0,
+                      1 + rnbinom(N, size = 2, mu = exp(1 + dat$eta)))
   fits <- list(
     zinb = brm(bf(y_zinb ~ x1 + x2 + x3, zi ~ x1 + x2 + x3), data = dat,
                family = zero_inflated_negbinomial(), refresh = 0),
     hurdle_poisson = brm(bf(y_hp ~ x1 + x2 + x3, hu ~ x3 + x2 + x1),
-                         data = dat, family = hurdle_poisson(), refresh = 0)
+                         data = dat, family = hurdle_poisson(), refresh = 0),
+    hurdle_negbinomial = brm(bf(y_hnb ~ x1 + x2 + x3, hu ~ x1 + x2 + x3),
+                             data = dat, family = hurdle_negbinomial(),
+                             refresh = 0)
   )
   for (case in names(fits)) {
     fit <- fits[[case]]
@@ -539,7 +544,8 @@ test_that("projpred latent projection supports zi and hu with the terms of mu",
     lpreds <- list(mu = posterior_linpred(fit),
                    posterior_linpred(fit, dpar = dpar))
     names(lpreds)[2] <- dpar
-    cl_all <- seq_len(ndraws(fit))
+    S <- ndraws(fit)
+    cl_all <- seq_len(S)
     expect_equivalent(ref$family$latent_ilink(lpreds, cl_ref = cl_all),
                       posterior_epred(fit), info = case)
     ll <- ref$family$latent_ll_oscale(
@@ -547,19 +553,41 @@ test_that("projpred latent projection supports zi and hu with the terms of mu",
       cl_ref = cl_all
     )
     expect_equivalent(ll, log_lik(fit), info = case)
-    # the KL divergence is 0 for the reference model itself and positive
-    # for another model
+    # the KL divergence is 0 for the reference model itself
     kl_self <- ref$family$latent_kl_oscale(lpreds, lpreds, cl_ref = cl_all)
     expect_equal(dim(kl_self), dim(lpreds$mu), info = case)
     expect_true(all(abs(kl_self) < 1e-10), info = case)
-    lpreds_sub <- lapply(lpreds, function(lp) lp * 0 + rowMeans(lp))
-    kl_sub <- ref$family$latent_kl_oscale(lpreds, lpreds_sub, cl_ref = cl_all)
-    expect_true(all(kl_sub >= -1e-10) && mean(kl_sub) > 0, info = case)
+    # with clusters, the weighted mean over the draws of each cluster, with
+    # the shape of each draw (draws with 'cl_ref' NA are not used)
+    cl <- rep(1:5, length.out = S)
+    cl[1:3] <- NA
+    w <- runif(S)
+    lpreds_sub <- lapply(lpreds, function(lp) lp[1:5, , drop = FALSE] + 0.1)
+    kl_cl <- ref$family$latent_kl_oscale(lpreds, lpreds_sub, cl_ref = cl,
+                                         wdraws_ref = w)
+    used <- which(!is.na(cl))
+    shape <- NULL
+    if (grepl("negbinomial$", family(fit)$family)) {
+      shape <- as.data.frame(fit, variable = "shape")$shape[used]
+    }
+    kl_draws <- brms:::latent_kl_count(
+      family(fit)$family, eta_ref = lpreds$mu[used, ],
+      zeta_ref = lpreds[[dpar]][used, ], eta_sub = lpreds_sub$mu[cl[used], ],
+      zeta_sub = lpreds_sub[[dpar]][cl[used], ], link = "log",
+      link_dpar = "logit", shape = shape
+    )
+    kl_exp <- t(sapply(1:5, function(j) {
+      in_j <- cl[used] == j
+      colSums(kl_draws[in_j, ] * w[used][in_j]) / sum(w[used][in_j])
+    }))
+    expect_equal(kl_cl, kl_exp, info = case)
+    expect_true(all(kl_cl > 0), info = case)
 
     vs <- projpred::varsel(ref, nterms_max = 3, verbose = FALSE)
-    expect_setequal(projpred::ranking(vs)$fulldata, c("x1", "x2", "x3"))
     smry <- summary(vs, stats = "elpd")$perf_sub
     expect_true(all(is.finite(smry$elpd)), info = case)
+    # the full model predicts better than the intercept-only model
+    expect_true(smry$elpd[4] > smry$elpd[1], info = case)
     prj <- projpred::project(ref, predictor_terms = "x1", ndraws = 20)
     pl <- projpred::proj_linpred(prj)
     expect_named(pl$pred, c("mu", dpar), info = case)
@@ -567,6 +595,11 @@ test_that("projpred latent projection supports zi and hu with the terms of mu",
     expect_equal(dim(ppd), c(20, N), info = case)
     expect_true(all(is.finite(ppd) & ppd >= 0), info = case)
   }
+  # K-fold CV: the reference models of the folds have the same dpars
+  cvvs <- projpred::cv_varsel(fits$zinb, latent = TRUE, cv_method = "kfold",
+                              K = 2, nterms_max = 2, verbose = FALSE)
+  smry_cv <- summary(cvvs, stats = "elpd")$perf_sub
+  expect_true(all(is.finite(smry_cv$elpd)))
 }))
 
 test_that("projpred latent projection supports families with trials",
