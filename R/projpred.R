@@ -1074,8 +1074,14 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
     if (!is.null(cens)) {
       prep_ll$data$cens <- prepare_cens(cens)
     }
-    out <- lapply(seq_len(prep_ll$nobs), log_lik_fun, prep = prep_ll)
-    out <- do_call(cbind, out)
+    if (is.null(cens) && length(latent_shared_dpar(family_name))) {
+      # one call for all observations, which gives the values of
+      # log_lik_fun() (see latent_ll_count())
+      out <- latent_ll_count(family_name, prep_ll)
+    } else {
+      out <- lapply(seq_len(prep_ll$nobs), log_lik_fun, prep = prep_ll)
+      out <- do_call(cbind, out)
+    }
     out * rep(wobs, each = nrow(out))
   }
   cens_expr <- get_ad_expr(bterms, "cens", "cens")
@@ -1139,13 +1145,17 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
                                      wdraws_ref = rep(1, length(cl_ref))) {
       used <- which(!is.na(cl_ref))
       cl <- cl_ref[used]
-      kl <- latent_kl_count(
-        family_name,
-        eta_ref = lpreds_ref$mu[used, , drop = FALSE],
-        zeta_ref = lpreds_ref[[dpars_pred]][used, , drop = FALSE],
-        eta_sub = lpreds_sub$mu[cl, , drop = FALSE],
-        zeta_sub = lpreds_sub[[dpars_pred]][cl, , drop = FALSE],
-        link = family$link, link_dpar = link_dpar,
+      ref <- latent_kl_parts(
+        lpreds_ref$mu[used, , drop = FALSE],
+        lpreds_ref[[dpars_pred]][used, , drop = FALSE],
+        link = family$link, link_dpar = link_dpar
+      )
+      # the parts of the submodel for each cluster, then for each draw
+      sub <- latent_kl_parts(lpreds_sub$mu, lpreds_sub[[dpars_pred]],
+                             link = family$link, link_dpar = link_dpar)
+      sub <- lapply(sub, function(x) x[cl, , drop = FALSE])
+      kl <- latent_kl_count_parts(
+        family_name, ref = ref, sub = sub,
         shape = if (!is.null(shape_draws)) shape_draws[used, 1]
       )
       w <- wdraws_ref[used]
@@ -1175,54 +1185,101 @@ latent_oscale_funs <- function(object, family, family_name, bterms, resp,
 # @return A matrix of the divergences.
 latent_kl_count <- function(family_name, eta_ref, zeta_ref, eta_sub, zeta_sub,
                             link, link_dpar, shape = NULL) {
-  log_mu <- function(eta) {
-    if (link == "log") eta else log(inv_link(eta, link))
-  }
-  # the log of the probability or of its complement
-  log_p <- function(zeta, complement = FALSE) {
-    if (link_dpar == "logit") {
-      return(plogis(zeta, lower.tail = !complement, log.p = TRUE))
-    }
+  latent_kl_count_parts(
+    family_name,
+    ref = latent_kl_parts(eta_ref, zeta_ref, link, link_dpar),
+    sub = latent_kl_parts(eta_sub, zeta_sub, link, link_dpar),
+    shape = shape
+  )
+}
+
+# The parts of latent_kl_count() that depend only on one distribution.
+# @param eta,zeta The latent predictors of 'mu' and of the probability
+#   (matrices).
+# @param link,link_dpar The links of 'mu' and of the probability.
+# @return A list of matrices: the log of the expected value 'lmu' and the
+#   expected value 'mu' of the count part, and the logs 'lp' and 'l1p' of the
+#   probability and of its complement.
+latent_kl_parts <- function(eta, zeta, link, link_dpar) {
+  lmu <- if (link == "log") eta else log(inv_link(eta, link))
+  if (link_dpar == "logit") {
+    lp <- plogis(zeta, log.p = TRUE)
+    # log(1 - p) = log(p) - logit(p)
+    l1p <- lp - zeta
+  } else {
     p <- inv_link(zeta, link_dpar)
-    if (complement) log1p(-p) else log(p)
+    lp <- log(p)
+    l1p <- log1p(-p)
   }
+  list(lmu = lmu, mu = exp(lmu), lp = lp, l1p = l1p)
+}
+
+# latent_kl_count() from the outputs of latent_kl_parts() for the two
+# distributions (with the same dimensions).
+latent_kl_count_parts <- function(family_name, ref, sub, shape = NULL) {
   # exp(lx) * (lx - ly) with the value 0 where exp(lx) is 0
   xlogr <- function(lx, ly) {
-    ifelse(lx == -Inf, 0, exp(lx) * (lx - ly))
+    out <- exp(lx) * (lx - ly)
+    out[lx == -Inf] <- 0
+    out
   }
-  lmu_ref <- log_mu(eta_ref)
-  lmu_sub <- log_mu(eta_sub)
-  mu_ref <- exp(lmu_ref)
-  mu_sub <- exp(lmu_sub)
+  mu_ref <- ref$mu
+  mu_sub <- sub$mu
   if (grepl("negbinomial$", family_name)) {
     # log of the probability of zero of the count part
     lp0_ref <- -shape * log1p(mu_ref / shape)
     lp0_sub <- -shape * log1p(mu_sub / shape)
     # the coefficient of the response in the log ratio of the count parts
-    b <- lmu_ref - lmu_sub + log1p((mu_sub - mu_ref) / (shape + mu_ref))
+    b <- ref$lmu - sub$lmu + log1p((mu_sub - mu_ref) / (shape + mu_ref))
   } else {
     lp0_ref <- -mu_ref
     lp0_sub <- -mu_sub
-    b <- lmu_ref - lmu_sub
+    b <- ref$lmu - sub$lmu
   }
   a <- lp0_ref - lp0_sub
   q0_ref <- -expm1(lp0_ref)
-  lp_ref <- log_p(zeta_ref)
-  lp_sub <- log_p(zeta_sub)
-  l1p_ref <- log_p(zeta_ref, complement = TRUE)
-  l1p_sub <- log_p(zeta_sub, complement = TRUE)
   if (grepl("^hurdle", family_name)) {
     # the expected value of a positive count (1 in the limit mu -> 0)
-    mu_pos <- ifelse(q0_ref > 0, mu_ref / q0_ref, 1)
+    mu_pos <- mu_ref / q0_ref
+    mu_pos[!(q0_ref > 0)] <- 1
     count_kl <- a + b * mu_pos - log(q0_ref) + log(-expm1(lp0_sub))
-    zero_kl <- xlogr(lp_ref, lp_sub) + xlogr(l1p_ref, l1p_sub)
+    zero_kl <- xlogr(ref$lp, sub$lp) + xlogr(ref$l1p, sub$l1p)
   } else {
     # the log of the probability of zero
     lse <- function(x, y) pmax(x, y) + log1p(exp(-abs(x - y)))
-    lpz_ref <- lse(lp_ref, l1p_ref + lp0_ref)
-    lpz_sub <- lse(lp_sub, l1p_sub + lp0_sub)
-    count_kl <- q0_ref * (l1p_ref - l1p_sub + a) + b * mu_ref
+    lpz_ref <- lse(ref$lp, ref$l1p + lp0_ref)
+    lpz_sub <- lse(sub$lp, sub$l1p + lp0_sub)
+    count_kl <- q0_ref * (ref$l1p - sub$l1p + a) + b * mu_ref
     zero_kl <- xlogr(lpz_ref, lpz_sub)
   }
-  zero_kl + ifelse(l1p_ref == -Inf, 0, exp(l1p_ref) * count_kl)
+  count_part <- exp(ref$l1p) * count_kl
+  count_part[ref$l1p == -Inf] <- 0
+  zero_kl + count_part
+}
+
+# The log likelihood of a family of latent_shared_dpar() for all draws and
+# observations of a brmsprep object of latent_oscale_funs(), without
+# censoring: the values of log_lik_<family>(), from one call of the density
+# function of the family instead of one call per observation.
+# @param family_name One of the families of latent_shared_dpar().
+# @param prep A brmsprep object with elements 'dpars', 'data$Y', 'ndraws' and
+#   'nobs'.
+# @return A matrix with one row per draw and one column per observation.
+latent_ll_count <- function(family_name, prep) {
+  ndraws <- prep$ndraws
+  nobs <- prep$nobs
+  # the values of each draw and observation, as a vector (a dpar without
+  # predictors has one value per draw)
+  as_vec <- function(x) as.vector(matrix(x, nrow = ndraws, ncol = nobs))
+  dpar_p <- latent_shared_dpar(family_name)
+  args <- list(x = rep(prep$data$Y, each = ndraws))
+  mean_name <- if (grepl("poisson$", family_name)) "lambda" else "mu"
+  args[[mean_name]] <- as_vec(prep$dpars$mu)
+  if (grepl("negbinomial$", family_name)) {
+    args$shape <- as_vec(prep$dpars$shape)
+  }
+  args[[dpar_p]] <- as_vec(prep$dpars[[dpar_p]])
+  args$log <- TRUE
+  dens_fun <- get(paste0("d", family_name), asNamespace("brms"))
+  matrix(do_call(dens_fun, args), nrow = ndraws, ncol = nobs)
 }

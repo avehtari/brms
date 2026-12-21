@@ -186,6 +186,7 @@ test_that("projpred helper gives the KL divergence of zero-inflated models", {
       family, eta_edge, zeta_edge, eta_edge + 1, -zeta_edge, link = "log",
       link_dpar = "logit", shape = c(1e8, 2)
     )
-    expect_true(all(!is.na(kl_edge2) & kl_edge2 >= 0), info = family)
+    # (non-negative up to rounding)
+    expect_true(all(!is.na(kl_edge2) & kl_edge2 >= -1e-12), info = family)
   }
 })
