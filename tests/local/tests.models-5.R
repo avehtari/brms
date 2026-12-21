@@ -517,8 +517,8 @@ test_that("projpred accepts distributional parameters with only an intercept",
   }
 }))
 
-test_that(paste("projpred latent projection supports 'zi' and 'hu' with the",
-                "terms of 'mu'"), suppressWarnings({
+test_that("projpred latent projection supports zi and hu with the terms of mu",
+          suppressWarnings({
   set.seed(1234)
   dat <- sim_latent_data()
   N <- nrow(dat)
